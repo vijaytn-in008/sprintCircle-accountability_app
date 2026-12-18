@@ -170,7 +170,7 @@ class VaultKeyManager private constructor(private val appContext: Context) {
             )
         }
 
-        // Seamless WhatsApp/Google-style silent restore from Android Block Store (survives reinstalls & device transfers)
+        // Seamless silent restore from Android Block Store (survives reinstalls & device transfers)
         val blockStoreKey = GoogleVaultBackupHelper.restoreFromBlockStore(appContext, uid)
         if (!blockStoreKey.isNullOrBlank() && importRecoveryKey(db, uid, blockStoreKey).isSuccess) {
             return VaultInitResult(

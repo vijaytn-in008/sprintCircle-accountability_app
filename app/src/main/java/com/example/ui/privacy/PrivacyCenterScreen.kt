@@ -240,7 +240,7 @@ fun PrivacyCenterScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isGuest) "Guest Mode (On This Device)" else "WhatsApp-style End-to-End Backup",
+                                    text = if (isGuest) "Guest Mode (On This Device)" else "End-to-End Encrypted Backup",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = tokens.textPrimary

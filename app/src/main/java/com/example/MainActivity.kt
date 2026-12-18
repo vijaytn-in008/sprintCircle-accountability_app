@@ -258,7 +258,7 @@ private fun SprintCircleAppRoot(
         if (uid.isBlank()) emptyList() else extractCircleMemberOptions(uid, state.circles, state.membersByCircle)
     }
 
-    // Full-screen Gemini import / habit creation review overlay
+    // Full-screen AI import / habit creation review overlay
     val pendingImport = state.pendingPdfImport
     if (pendingImport != null) {
         PdfImportReviewScreen(
@@ -291,7 +291,7 @@ private fun SprintCircleAppRoot(
             onDismiss = { showAiCreatorDialog = false },
             onGenerate = { textPrompt, audioBytes, addToActive ->
                 showAiCreatorDialog = false
-                viewModel.generateHabitsFromGemini(
+                viewModel.generateHabitsWithAi(
                     textPrompt = textPrompt,
                     audioBytes = audioBytes,
                     addToActiveSprint = addToActive
@@ -302,16 +302,16 @@ private fun SprintCircleAppRoot(
         return
     }
 
-    // Import / Gemini error dialog
+    // Import / AI error dialog
     state.pdfImportError?.let { errorMsg ->
         AlertDialog(
             onDismissRequest = viewModel::dismissPdfImport,
-            title = { Text("Gemini couldn't finish") },
+            title = { Text("Couldn't finish") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(errorMsg)
                     Text(
-                        text = "Tip: You can retry in Ask Gemini, pick another file, or add habits manually on the Today tab.",
+                        text = "Tip: You can retry in Ask AI, pick another file, or add habits manually on the Today tab.",
                         style = MaterialTheme.typography.bodySmall,
                         color = LocalSprintTokens.current.textSecondary
                     )
@@ -322,7 +322,7 @@ private fun SprintCircleAppRoot(
                     TextButton(onClick = {
                         viewModel.dismissPdfImport()
                         showAiCreatorDialog = true
-                    }) { Text("Ask Gemini") }
+                    }) { Text("Ask AI") }
                     TextButton(onClick = {
                         viewModel.dismissPdfImport()
                         openPdfPicker()
@@ -822,7 +822,7 @@ private fun SprintCircleAppRoot(
                                         }
                                     }
 
-                                    // Floating busy overlay when Gemini is reading a file or prompt
+                                    // Floating busy overlay when AI is reading a file or prompt
                                     if (state.pdfImporting) {
                                         AiParsingOverlay(label = state.aiParsingLabel)
                                     }
@@ -860,7 +860,7 @@ private fun AiParsingOverlay(label: String) {
                     modifier = Modifier.padding(top = 14.dp)
                 )
                 Text(
-                    text = "Only this prompt or file goes to Gemini via Firebase AI Logic. You'll review every habit before saving.",
+                    text = "Only this prompt or file is processed via Firebase AI Logic. You'll review every habit before saving.",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.textSecondary,
                     modifier = Modifier.padding(top = 4.dp)

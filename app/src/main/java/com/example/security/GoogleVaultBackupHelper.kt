@@ -23,7 +23,7 @@ import kotlinx.coroutines.tasks.await
 private const val TAG = "GoogleVaultBackup"
 
 /**
- * WhatsApp/Google-style encrypted key backup & restore for SprintCircle's zero-knowledge vault:
+ * Encrypted key backup & restore for SprintCircle's zero-knowledge vault:
  *
  * 1. **Android Block Store (`play-services-auth-blockstore`)**:
  *    Automatically stores the user's encrypted-at-rest `SCKEY1:...` bundle locally and

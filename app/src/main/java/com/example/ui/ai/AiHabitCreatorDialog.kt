@@ -222,7 +222,7 @@ fun AiHabitCreatorScreen(
         recorderError = null
         recordedAudioBytes = null
         recordingSeconds = 0
-        val outFile = File(context.cacheDir, "gemini_voice_${System.currentTimeMillis()}.m4a")
+        val outFile = File(context.cacheDir, "ai_voice_${System.currentTimeMillis()}.m4a")
         tempAudioFile = outFile
         try {
             val newRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -350,7 +350,7 @@ fun AiHabitCreatorScreen(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Ask Gemini",
+                            text = "Ask AI",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = tokens.textPrimary
@@ -432,7 +432,7 @@ fun AiHabitCreatorScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "You're offline. Reconnect to send prompts or voice notes to Gemini, or close and add habits manually on the Today tab.",
+                                text = "You're offline. Reconnect to send prompts or voice notes, or close and add habits manually on the Today tab.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tokens.warning,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -465,7 +465,7 @@ fun AiHabitCreatorScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Tell Gemini the habits you want to build or quit, targets like minutes or pages, or tap + below to import an Excel, PDF, Word, CSV, or image tracker.",
+                            text = "Describe the habits you want to build or quit, targets like minutes or pages, or tap + below to import an Excel, PDF, Word, CSV, or image tracker.",
                             style = MaterialTheme.typography.bodySmall,
                             color = tokens.textSecondary
                         )
@@ -477,7 +477,7 @@ fun AiHabitCreatorScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Gemini Usage & Privacy: Powered by Firebase AI Logic. Only the prompt, voice clip (max 2m), or file (max 18 MB) you attach here goes to Gemini to draft habits—your encrypted vault, daily logs, and circle data stay private. You always review drafts before saving.",
+                                text = "AI Usage & Privacy: Powered by Firebase AI Logic. Only the prompt, voice clip (max 2m), or file (max 18 MB) you attach here is processed to draft habits—your encrypted vault, daily logs, and circle data stay private. You always review drafts before saving.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.textSecondary,
                                 modifier = Modifier.padding(10.dp)
@@ -750,7 +750,7 @@ fun AiHabitCreatorScreen(
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.Send,
-                                                contentDescription = "Send prompt to Gemini",
+                                                contentDescription = "Send prompt",
                                                 tint = if (canSend) Color.White else tokens.textSecondary.copy(alpha = 0.75f),
                                                 modifier = Modifier.size(18.dp)
                                             )

@@ -733,7 +733,7 @@ fun TodayScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Ask Gemini",
+                                    text = "Ask AI",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = tokens.accent,
@@ -789,8 +789,8 @@ fun TodayScreen(
                             SprintEmptyState(
                                 icon = Icons.Rounded.CheckCircle,
                                 title = "Start your daily rhythm",
-                                subtitle = "Add habits above, tell or text Gemini your routine, or import Excel, Word, PDF, or CSV trackers.",
-                                actionLabel = "Tell or text Gemini",
+                                subtitle = "Add habits above, describe or speak your routine with AI, or import Excel, Word, PDF, or CSV trackers.",
+                                actionLabel = "Create with AI",
                                 onAction = onOpenAiCreator,
                                 modifier = Modifier.testTag("today_empty_ai_creator")
                             )

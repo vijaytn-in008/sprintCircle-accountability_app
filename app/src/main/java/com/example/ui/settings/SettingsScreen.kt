@@ -585,7 +585,7 @@ fun SettingsScreen(
                             icon = Icons.Rounded.AutoAwesome,
                             iconTint = tokens.accent,
                             iconBg = tokens.accentSubtle,
-                            title = "Create Habits with Gemini",
+                            title = "Create Habits with AI",
                             subtitle = "Speak or type your routine to build habits",
                             trailingBadge = "Voice/Text",
                             onClick = onOpenAiCreator,
@@ -597,7 +597,7 @@ fun SettingsScreen(
                             iconTint = tokens.accentSecondary,
                             iconBg = tokens.accentSubtle,
                             title = "Import Habits (Any File)",
-                            subtitle = "Excel, Word, PDF, CSV, or text via Gemini",
+                            subtitle = "Excel, Word, PDF, CSV, or text with AI",
                             trailingBadge = null,
                             onClick = onImportPdf,
                             modifier = Modifier.testTag("settings_import_pdf_button")

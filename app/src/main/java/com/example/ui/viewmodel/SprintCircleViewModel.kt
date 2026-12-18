@@ -92,9 +92,9 @@ data class SprintCircleUiState(
     val activeCirclePeerBundles: Map<String, PeerPublishedBundle> = emptyMap(),
     val activeCircleDefaultSprint: CircleDefaultSprint? = null,
 
-    // Universal File & Gemini AI Import state
+    // Universal File & AI Import state
     val pdfImporting: Boolean = false,
-    val aiParsingLabel: String = "Reading file with Gemini...",
+    val aiParsingLabel: String = "Reading file with AI...",
     val pdfImportError: String? = null,
     val pendingPdfImport: ParsedTrackerImport? = null,
     val lastImportedPartnerHint: String? = null,
@@ -1925,7 +1925,7 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
     }
 
     // =========================================================================
-    // UNIVERSAL FILE IMPORT & GEMINI VOICE / TEXT HABIT CREATOR
+    // UNIVERSAL FILE IMPORT & AI VOICE / TEXT HABIT CREATOR
     // =========================================================================
 
     fun parseTrackerPdf(context: Context, uri: Uri) {
@@ -1937,7 +1937,7 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
             _uiState.update {
                 it.copy(
                     pdfImporting = false,
-                    pdfImportError = "You're offline right now. Connect to the internet so Gemini can read your file, or add habits manually on the Today tab."
+                    pdfImportError = "You're offline right now. Connect to the internet to import your file, or add habits manually on the Today tab."
                 )
             }
             return
@@ -1946,7 +1946,7 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
             _uiState.update {
                 it.copy(
                     pdfImporting = true,
-                    aiParsingLabel = "Reading file & extracting habits with Gemini...",
+                    aiParsingLabel = "Reading file & extracting habits...",
                     pdfImportError = null,
                     pendingPdfImport = null
                 )
@@ -1974,7 +1974,7 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun generateHabitsFromGemini(
+    fun generateHabitsWithAi(
         textPrompt: String,
         audioBytes: ByteArray? = null,
         audioMimeType: String = "audio/mp4",
@@ -1984,7 +1984,7 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
             _uiState.update {
                 it.copy(
                     pdfImporting = false,
-                    pdfImportError = "You're offline right now. Connect to the internet to ask Gemini, or add habits manually on the Today tab."
+                    pdfImportError = "You're offline right now. Connect to the internet to use AI habit creation, or add habits manually on the Today tab."
                 )
             }
             return
@@ -1995,9 +1995,9 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                 it.copy(
                     pdfImporting = true,
                     aiParsingLabel = if (audioBytes != null) {
-                        "Listening to voice & crafting habits with Gemini..."
+                        "Listening to voice & crafting habits..."
                     } else {
-                        "Crafting your habits with Gemini..."
+                        "Crafting your habits..."
                     },
                     pdfImportError = null,
                     pendingPdfImport = null
@@ -2026,7 +2026,7 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                     _uiState.update {
                         it.copy(
                             pdfImporting = false,
-                            pdfImportError = error.message ?: "Gemini couldn't build habits from that prompt. Please try again."
+                            pdfImportError = error.message ?: "Couldn't build habits from that prompt. Please try again."
                         )
                     }
                 }

@@ -231,7 +231,7 @@ class PdfTrackerImportService {
             }
 
             if (jsonString.isBlank()) {
-                return Result.failure(IllegalStateException("Gemini returned an empty response. Please try again or add habits manually."))
+                return Result.failure(IllegalStateException("Couldn't extract habits from that file. Please try again or add habits manually."))
             }
 
             val sourceLabel = when (extracted) {
@@ -319,10 +319,10 @@ class PdfTrackerImportService {
             }
 
             if (jsonString.isBlank()) {
-                return Result.failure(IllegalStateException("Gemini returned an empty response. Please try again."))
+                return Result.failure(IllegalStateException("Couldn't extract habits from that input. Please try again."))
             }
 
-            val sourceLabel = if (audioBytes != null && audioBytes.isNotEmpty()) "Gemini voice" else "Gemini text"
+            val sourceLabel = if (audioBytes != null && audioBytes.isNotEmpty()) "Voice note" else "Text prompt"
             val parsed = parseStructuredJson(
                 rawJson = jsonString,
                 addToActiveSprint = addToActiveSprint,
@@ -332,7 +332,7 @@ class PdfTrackerImportService {
             Result.success(parsed)
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Natural habit parsing timed out", e)
-            Result.failure(Exception("Gemini took too long to respond. Check your connection and try again."))
+            Result.failure(Exception("AI took too long to respond. Check your connection and try again."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -396,7 +396,7 @@ class PdfTrackerImportService {
             throw IllegalArgumentException("The selected file appears to be empty.")
         }
 
-        // 1. PDF or Image -> send directly as inlineData to multimodal Gemini
+        // 1. PDF or Image -> send directly as inlineData to multimodal model
         if (mime == "application/pdf" || ext == "pdf") {
             return ExtractedDocument.BinaryMedia(bytes, "application/pdf", displayName)
         }
@@ -737,7 +737,7 @@ class PdfTrackerImportService {
             return e.message ?: "We couldn't find habits in that input."
         }
         if (e is JSONException) {
-            return "Gemini returned an unexpected format. Please try again or rephrase your request slightly."
+            return "Received an unexpected response format. Please try again or rephrase your request slightly."
         }
         if (e is SecurityException) {
             return "SprintCircle couldn't access that file anymore. Please pick it again."
@@ -746,23 +746,23 @@ class PdfTrackerImportService {
         return when {
             e is TimeoutCancellationException || e is RequestTimeoutException ||
                 "deadline exceeded" in msg || "timed out" in msg || "timeout" in msg ->
-                "Gemini took too long to respond. Check your connection or try a smaller file or shorter prompt."
+                "AI took too long to respond. Check your connection or try a smaller file or shorter prompt."
             "app check" in msg || "attestation" in msg || "401" in msg || "403" in msg ||
                 "permission_denied" in msg || "unauthenticated" in msg ->
-                "Device verification (App Check) couldn't authorize Gemini on this build. Check your internet connection or use an officially signed build."
+                "Device verification (App Check) couldn't authorize AI on this build. Check your internet connection or use an officially signed build."
             e is QuotaExceededException || "quota" in msg || "resource_exhausted" in msg ||
                 "429" in msg || "rate limit" in msg || "too many requests" in msg ->
-                "Gemini usage limit reached right now. Wait a few seconds and try again."
+                "AI usage limit reached right now. Wait a few seconds and try again."
             "404" in msg || "not_found" in msg ->
-                "Gemini service is temporarily unavailable. Please try again in a moment."
+                "AI service is temporarily unavailable. Please try again in a moment."
             "400" in msg || "invalid_argument" in msg || "too large" in msg || "payload" in msg ->
-                "Gemini couldn't read that file or voice clip size. Keep files under 18 MB and voice clips under 2 minutes."
+                "Couldn't read that file or voice clip size. Keep files under 18 MB and voice clips under 2 minutes."
             e is UnknownHostException || e is ConnectException ||
                 "network" in msg || "unable to resolve host" in msg || "connect" in msg ||
                 "offline" in msg || "unavailable" in msg || "503" in msg ->
-                "You appear to be offline or your connection dropped. Connect to the internet to ask Gemini, or add habits manually."
+                "You appear to be offline or your connection dropped. Connect to the internet to use AI import, or add habits manually."
             else -> e.message?.takeIf { it.isNotBlank() && it.length <= 180 }
-                ?: "Gemini couldn't process that request. Try again, pick another file, or add habits manually."
+                ?: "Couldn't process that request. Try again, pick another file, or add habits manually."
         }
     }
 

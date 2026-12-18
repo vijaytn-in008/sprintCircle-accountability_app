@@ -1978,7 +1978,7 @@ private fun JoinCircleDialog(onDismiss: () -> Unit, onJoin: (String) -> Unit) {
                 isError = lookalikes.isNotEmpty(),
                 supportingText = {
                     val hint = if (lookalikes.isNotEmpty()) {
-                        "Codes never contain ${lookalikes.sorted().joinToString(", ")}. Check your WhatsApp message."
+                        "Codes never contain ${lookalikes.sorted().joinToString(", ")}. Double-check the invite code you received."
                     } else {
                         "Enter the 6-character code shared with you (0, O, 1, I are never used)."
                     }

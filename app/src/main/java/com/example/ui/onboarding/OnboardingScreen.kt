@@ -533,7 +533,7 @@ private fun StepTwoCircle(
                     isError = lookalikes.isNotEmpty(),
                     supportingText = {
                         val hint = if (lookalikes.isNotEmpty()) {
-                            "Codes never contain ${lookalikes.sorted().joinToString(", ")}. Check your WhatsApp message."
+                            "Codes never contain ${lookalikes.sorted().joinToString(", ")}. Double-check the invite code you received."
                         } else {
                             "Enter the 6-character code from a friend (0, O, 1, I are never used)."
                         }
@@ -592,7 +592,7 @@ private fun StepThreeHabits(
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Tell or text Gemini what you want to track, import any existing spreadsheet or document, or add habits manually. Your habits are encrypted end-to-end.",
+            text = "Describe or speak what you want to track, import any existing spreadsheet or document, or add habits manually. Your habits are encrypted end-to-end.",
             style = MaterialTheme.typography.bodyMedium,
             color = tokens.textSecondary,
             textAlign = TextAlign.Center
@@ -620,13 +620,13 @@ private fun StepThreeHabits(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Tell or text Gemini",
+                        "Create with AI",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = tokens.textPrimary
                     )
                     Text(
-                        "Speak or type your routine in plain language and Gemini builds your sprint & habits automatically.",
+                        "Speak or type your routine in plain language and AI builds your sprint & habits automatically.",
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary
                     )
