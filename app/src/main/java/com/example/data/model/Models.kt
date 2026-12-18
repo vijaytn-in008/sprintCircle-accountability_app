@@ -266,6 +266,7 @@ data class JoinRequest(
     val photoUrl: String? = null,
     val avatarColor: String = "#FF2E88",
     val inviteCode: String = "",
+    val e2eePublicKey: String? = null,
     val createdAt: Timestamp? = null
 )
 

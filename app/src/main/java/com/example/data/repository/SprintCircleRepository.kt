@@ -336,10 +336,18 @@ class SprintCircleRepository(context: Context) {
         members: List<CircleMember>
     ): Boolean = vaultManager.syncCircleKeyEnvelopes(db, uid, circleId, circleOwnerUid, members)
 
+    data class CircleEnvelopeSnapshot(
+        val exists: Boolean,
+        val version: Int
+    )
+
     fun hasCircleKey(uid: String, circleId: String): Boolean =
         vaultManager.hasCircleKey(uid, circleId)
 
-    fun observeMyCircleKeyEnvelope(circleId: String, uid: String): Flow<Boolean> = callbackFlow {
+    fun getLocalCircleKeyVersion(uid: String, circleId: String): Int =
+        vaultManager.getCircleKeyVersion(uid, circleId)
+
+    fun observeMyCircleKeyEnvelope(circleId: String, uid: String): Flow<CircleEnvelopeSnapshot> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("keyEnvelopes").document(uid)
             .addSnapshotListener { snap, error ->
@@ -350,7 +358,10 @@ class SprintCircleRepository(context: Context) {
                 val hasEnvelope = snap != null && snap.exists() &&
                     !snap.getString("senderPublicKey").isNullOrBlank() &&
                     !(snap.getString("encryptedCircleKey") ?: snap.getString("enc")).isNullOrBlank()
-                trySend(hasEnvelope)
+                val version = if (hasEnvelope) {
+                    (snap?.getLong("version") ?: 1L).toInt().coerceAtLeast(1)
+                } else 0
+                trySend(CircleEnvelopeSnapshot(exists = hasEnvelope, version = version))
             }
         awaitClose { reg.remove() }
     }
@@ -1463,13 +1474,14 @@ class SprintCircleRepository(context: Context) {
                 )
             }
 
-            // Circle either requires admin approval or hit capacity; submit a joinRequest
+            // Circle either requires admin approval or hit capacity; submit a joinRequest with requester's E2EE public key
             val requestPayload = mapOf<String, Any?>(
                 "uid" to profile.uid,
                 "displayName" to profile.displayName.ifBlank { "Member" }.take(60),
                 "photoUrl" to profile.photoUrl,
                 "avatarColor" to profile.avatarColor,
                 "inviteCode" to code,
+                "e2eePublicKey" to myPubKey,
                 "createdAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
             try {
@@ -1490,7 +1502,7 @@ class SprintCircleRepository(context: Context) {
         }
     }
 
-    suspend fun approveJoinRequest(circleId: String, request: JoinRequest) {
+    suspend fun approveJoinRequest(circleId: String, request: JoinRequest, approverUid: String) {
         val circleRef = db.collection("circles").document(circleId)
         val memberRef = circleRef.collection("members").document(request.uid)
         val reqRef = circleRef.collection("joinRequests").document(request.uid)
@@ -1506,6 +1518,7 @@ class SprintCircleRepository(context: Context) {
             "shareProgressWith" to emptyList<String>(),
             "shareReflections" to ShareMode.NONE.name,
             "shareReflectionsWith" to emptyList<String>(),
+            "e2eePublicKey" to request.e2eePublicKey,
             "joinedAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         ).filterValues { it != null }
@@ -1536,6 +1549,15 @@ class SprintCircleRepository(context: Context) {
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "circles/$circleId/joinRequests/${request.uid}")
         }
+
+        // Immediately seal the circle encryption key for the newly approved member (zero round-trip delay)
+        vaultManager.sealSingleMemberEnvelope(
+            db = db,
+            senderUid = approverUid,
+            circleId = circleId,
+            recipientUid = request.uid,
+            recipientPubB64 = request.e2eePublicKey
+        )
     }
 
     suspend fun declineJoinRequest(circleId: String, requestUid: String) {
@@ -1663,7 +1685,13 @@ class SprintCircleRepository(context: Context) {
         }
     }
 
-    suspend fun removeMember(circleId: String, targetUid: String, callerIsOwner: Boolean) {
+    suspend fun removeMember(
+        circleId: String,
+        targetUid: String,
+        callerUid: String,
+        callerIsOwner: Boolean,
+        remainingMembers: List<CircleMember>
+    ): Boolean {
         val circleRef = db.collection("circles").document(circleId)
         val batch = db.batch()
         if (callerIsOwner) {
@@ -1695,11 +1723,24 @@ class SprintCircleRepository(context: Context) {
         runCatching {
             circleRef.collection("published").document(targetUid).delete().await()
         }
+        // Forward secrecy: revoke removed member's key envelope and rotate circle AES-256 key
+        return vaultManager.rotateCircleKey(
+            db = db,
+            senderUid = callerUid,
+            circleId = circleId,
+            removedUid = targetUid,
+            remainingMembers = remainingMembers
+        )
     }
 
     suspend fun leaveCircle(circleId: String, uid: String) {
-        // 1. Delete own published docs WHILE still a member (so list + delete pass rules)
+        // 1. Delete own published docs & keyEnvelope WHILE still a member (so list + delete pass rules)
         deleteAllPublishedFromCircle(circleId, uid)
+        runCatching {
+            db.collection("circles").document(circleId)
+                .collection("keyEnvelopes").document(uid)
+                .delete().await()
+        }
 
         // 2. Remove self from circle & members subcollection atomically
         val circleRef = db.collection("circles").document(circleId)
@@ -1718,6 +1759,7 @@ class SprintCircleRepository(context: Context) {
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "circles/$circleId")
         }
+        vaultManager.removeCircleKey(uid, circleId)
     }
 
     suspend fun deleteCircleAsOwner(circleId: String, ownerUid: String) {

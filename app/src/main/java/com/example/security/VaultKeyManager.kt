@@ -67,10 +67,25 @@ class VaultKeyManager private constructor(private val appContext: Context) {
         return null
     }
 
-    private fun saveCircleKey(uid: String, circleId: String, key: ByteArray) {
+    fun getCircleKeyVersion(uid: String, circleId: String): Int {
+        val stored = prefs(uid).getInt("ck_ver_$circleId", 0)
+        return if (stored > 0) stored else if (getCircleKey(uid, circleId) != null) 1 else 0
+    }
+
+    private fun saveCircleKey(uid: String, circleId: String, key: ByteArray, version: Int = 1) {
+        val safeVer = version.coerceAtLeast(1)
         circleKeys[circleMapKey(uid, circleId)] = key
         prefs(uid).edit()
             .putString("ck_$circleId", ZeroKnowledgeCrypto.wrapWithDeviceKeystore(key))
+            .putInt("ck_ver_$circleId", safeVer)
+            .commit()
+    }
+
+    fun removeCircleKey(uid: String, circleId: String) {
+        circleKeys.remove(circleMapKey(uid, circleId))
+        prefs(uid).edit()
+            .remove("ck_$circleId")
+            .remove("ck_ver_$circleId")
             .commit()
     }
 
@@ -305,19 +320,20 @@ class VaultKeyManager private constructor(private val appContext: Context) {
         val existing = getCircleKey(uid, circleId)
         if (existing != null) return existing
         val key = ZeroKnowledgeCrypto.generateAesKey()
-        saveCircleKey(uid, circleId, key)
+        saveCircleKey(uid, circleId, key, version = 1)
         return key
     }
 
     /**
      * Synchronizes ECDH key envelopes for [circleId]:
      * 1. Ensures our `e2eePublicKey` is recorded on `circles/{cid}/members/{uid}`.
-     * 2. Unwraps `keyEnvelopes/{uid}` if we don't have [circleKey] locally yet.
+     * 2. Unwraps `keyEnvelopes/{uid}` if we don't have [circleKey] locally yet OR if a higher key
+     *    rotation `version` was published for us.
      * 3. If no envelopes exist and caller is the circle owner, creates [circleKey] and seals envelopes.
      * 4. Whenever caller holds [circleKey], seals envelopes for any member with an `e2eePublicKey`
-     *    who does not yet have an envelope (including self for multi-device restore).
+     *    who is missing an envelope or still holds an older version.
      *
-     * Returns true if a previously missing [circleKey] became available during this sync.
+     * Returns true if a previously missing [circleKey] was unlocked OR a rotated key version was adopted.
      */
     suspend fun syncCircleKeyEnvelopes(
         db: FirebaseFirestore,
@@ -347,18 +363,21 @@ class VaultKeyManager private constructor(private val appContext: Context) {
         }
 
         val hadKeyBefore = getCircleKey(uid, circleId) != null
+        var localVer = getCircleKeyVersion(uid, circleId)
         val envelopesRef = circleRef.collection("keyEnvelopes")
         val envSnap = runCatching { envelopesRef.get().await() }
             .onFailure { Log.w(TAG, "Could not read keyEnvelopes for $circleId: ${it.message}") }
             .getOrNull() ?: return false
         val envByRecipient = envSnap.documents.associateBy { it.id }
 
-        // Step A: unwrap my envelope if we don't have the circleKey yet
+        // Step A: unwrap my envelope if we have no local key OR server has a newer rotated key version
         var cKey = getCircleKey(uid, circleId)
-        if (cKey == null) {
-            val myEnv = envByRecipient[uid]
-            val senderPubB64 = myEnv?.getString("senderPublicKey")
-            val encPayload = myEnv?.getString("encryptedCircleKey") ?: myEnv?.getString("enc")
+        var adoptedRotatedKey = false
+        val myEnv = envByRecipient[uid]
+        val myEnvVer = (myEnv?.getLong("version") ?: 1L).toInt().coerceAtLeast(1)
+        if (myEnv != null && (cKey == null || myEnvVer > localVer)) {
+            val senderPubB64 = myEnv.getString("senderPublicKey")
+            val encPayload = myEnv.getString("encryptedCircleKey") ?: myEnv.getString("enc")
             if (!senderPubB64.isNullOrBlank() && !encPayload.isNullOrBlank()) {
                 runCatching {
                     val senderPub = ZeroKnowledgeCrypto.decodePublicKey(senderPubB64)
@@ -370,8 +389,12 @@ class VaultKeyManager private constructor(private val appContext: Context) {
                     val keyB64 = ZeroKnowledgeCrypto.decryptAesGcm(wrapKey, encPayload, "ck:$circleId:$uid")
                     val decoded = ZeroKnowledgeCrypto.fromBase64(keyB64)
                     if (decoded.size == 32) {
-                        saveCircleKey(uid, circleId, decoded)
+                        saveCircleKey(uid, circleId, decoded, version = myEnvVer)
                         cKey = decoded
+                        if (hadKeyBefore && myEnvVer > localVer) {
+                            adoptedRotatedKey = true
+                        }
+                        localVer = myEnvVer
                     }
                 }.onFailure {
                     Log.w(TAG, "Could not unwrap keyEnvelope for $circleId: ${it.message}")
@@ -382,16 +405,19 @@ class VaultKeyManager private constructor(private val appContext: Context) {
         // Step B: legacy circle bootstrap if zero envelopes exist and caller is the owner
         if (cKey == null && envSnap.isEmpty && circleOwnerUid == uid) {
             cKey = createCircleKeyForOwner(uid, circleId)
+            localVer = 1
         }
 
         val activeCircleKey = cKey ?: return false
+        val activeVersion = localVer.coerceAtLeast(1)
         val activeCircleKeyB64 = ZeroKnowledgeCrypto.toBase64(activeCircleKey)
 
-        // Step C: seal envelopes for self and any peer member missing an envelope
+        // Step C: seal envelopes for self and any peer member missing an envelope or behind activeVersion
         val batch = db.batch()
         var pendingWrites = 0
 
-        if (!envByRecipient.containsKey(uid)) {
+        val currentSelfVer = (myEnv?.getLong("version") ?: 0L).toInt()
+        if (myEnv == null || currentSelfVer < activeVersion) {
             val selfWrapKey = ZeroKnowledgeCrypto.deriveCircleWrappingKey(
                 myPrivateKey = myKeys.ecPrivateKey,
                 peerPublicKey = myKeys.ecPublicKey,
@@ -405,7 +431,7 @@ class VaultKeyManager private constructor(private val appContext: Context) {
                     "senderUid" to uid,
                     "senderPublicKey" to myKeys.ecPublicKeyB64,
                     "encryptedCircleKey" to selfEnc,
-                    "version" to 1,
+                    "version" to activeVersion,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -415,15 +441,11 @@ class VaultKeyManager private constructor(private val appContext: Context) {
         for (member in members) {
             val mUid = member.memberUid()
             if (mUid.isBlank() || mUid == uid) continue
-            if (envByRecipient.containsKey(mUid)) continue
+            val existingPeerEnv = envByRecipient[mUid]
+            val peerEnvVer = (existingPeerEnv?.getLong("version") ?: 0L).toInt()
+            if (existingPeerEnv != null && peerEnvVer >= activeVersion) continue
 
-            // Prefer member.e2eePublicKey, fall back to users/{mUid}.e2eePublicKey
-            var peerPubB64 = member.e2eePublicKey
-            if (peerPubB64.isNullOrBlank()) {
-                peerPubB64 = runCatching {
-                    db.collection("users").document(mUid).get().await().getString("e2eePublicKey")
-                }.getOrNull()
-            }
+            val peerPubB64 = member.e2eePublicKey
             if (peerPubB64.isNullOrBlank()) continue
 
             runCatching {
@@ -441,7 +463,7 @@ class VaultKeyManager private constructor(private val appContext: Context) {
                         "senderUid" to uid,
                         "senderPublicKey" to myKeys.ecPublicKeyB64,
                         "encryptedCircleKey" to envEnc,
-                        "version" to 1,
+                        "version" to activeVersion,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -456,7 +478,141 @@ class VaultKeyManager private constructor(private val appContext: Context) {
                 .onFailure { Log.w(TAG, "Failed to write keyEnvelopes for $circleId: ${it.message}") }
         }
 
-        return !hadKeyBefore
+        return !hadKeyBefore || adoptedRotatedKey
+    }
+
+    /**
+     * Immediately seals the active circle key for a newly approved member so they do not have
+     * to wait for another round-trip before decrypting circle content.
+     */
+    suspend fun sealSingleMemberEnvelope(
+        db: FirebaseFirestore,
+        senderUid: String,
+        circleId: String,
+        recipientUid: String,
+        recipientPubB64: String?
+    ) {
+        if (recipientPubB64.isNullOrBlank() || recipientUid.isBlank()) return
+        val myKeys = loadLocalUserVault(senderUid) ?: return
+        val cKey = getCircleKey(senderUid, circleId) ?: return
+        val activeVersion = getCircleKeyVersion(senderUid, circleId).coerceAtLeast(1)
+
+        runCatching {
+            val peerPub = ZeroKnowledgeCrypto.decodePublicKey(recipientPubB64)
+            val wrapKey = ZeroKnowledgeCrypto.deriveCircleWrappingKey(
+                myPrivateKey = myKeys.ecPrivateKey,
+                peerPublicKey = peerPub,
+                circleId = circleId
+            )
+            val envEnc = ZeroKnowledgeCrypto.encryptAesGcm(
+                key = wrapKey,
+                plaintext = ZeroKnowledgeCrypto.toBase64(cKey),
+                aad = "ck:$circleId:$recipientUid"
+            )
+            db.collection("circles").document(circleId)
+                .collection("keyEnvelopes").document(recipientUid)
+                .set(
+                    mapOf(
+                        "recipientUid" to recipientUid,
+                        "senderUid" to senderUid,
+                        "senderPublicKey" to myKeys.ecPublicKeyB64,
+                        "encryptedCircleKey" to envEnc,
+                        "version" to activeVersion,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+        }.onFailure {
+            Log.w(TAG, "Immediate key envelope seal failed for $recipientUid in $circleId: ${it.message}")
+        }
+    }
+
+    /**
+     * Rotates the AES-256 circle key (e.g., when removing a member for forward secrecy),
+     * deletes [removedUid]'s envelope, and re-seals envelopes at `version + 1` for all remaining members.
+     */
+    suspend fun rotateCircleKey(
+        db: FirebaseFirestore,
+        senderUid: String,
+        circleId: String,
+        removedUid: String?,
+        remainingMembers: List<CircleMember>
+    ): Boolean {
+        val myKeys = loadLocalUserVault(senderUid) ?: return false
+        val envelopesRef = db.collection("circles").document(circleId).collection("keyEnvelopes")
+
+        val serverMaxVer = runCatching {
+            envelopesRef.get().await().documents.maxOfOrNull {
+                (it.getLong("version") ?: 1L).toInt()
+            } ?: 1
+        }.getOrDefault(1)
+        val nextVer = maxOf(serverMaxVer, getCircleKeyVersion(senderUid, circleId), 1) + 1
+        val nextKey = ZeroKnowledgeCrypto.generateAesKey()
+        val nextKeyB64 = ZeroKnowledgeCrypto.toBase64(nextKey)
+
+        saveCircleKey(senderUid, circleId, nextKey, version = nextVer)
+
+        val batch = db.batch()
+        if (!removedUid.isNullOrBlank()) {
+            batch.delete(envelopesRef.document(removedUid))
+        }
+
+        // Self envelope at nextVer
+        val selfWrap = ZeroKnowledgeCrypto.deriveCircleWrappingKey(
+            myPrivateKey = myKeys.ecPrivateKey,
+            peerPublicKey = myKeys.ecPublicKey,
+            circleId = circleId
+        )
+        val selfEnc = ZeroKnowledgeCrypto.encryptAesGcm(selfWrap, nextKeyB64, "ck:$circleId:$senderUid")
+        batch.set(
+            envelopesRef.document(senderUid),
+            mapOf(
+                "recipientUid" to senderUid,
+                "senderUid" to senderUid,
+                "senderPublicKey" to myKeys.ecPublicKeyB64,
+                "encryptedCircleKey" to selfEnc,
+                "version" to nextVer,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+
+        remainingMembers
+            .filter { it.memberUid().isNotBlank() && it.memberUid() != senderUid && it.memberUid() != removedUid }
+            .forEach { member ->
+                val mUid = member.memberUid()
+                val peerPubB64 = member.e2eePublicKey
+                if (!peerPubB64.isNullOrBlank()) {
+                    runCatching {
+                        val peerPub = ZeroKnowledgeCrypto.decodePublicKey(peerPubB64)
+                        val wrapKey = ZeroKnowledgeCrypto.deriveCircleWrappingKey(
+                            myPrivateKey = myKeys.ecPrivateKey,
+                            peerPublicKey = peerPub,
+                            circleId = circleId
+                        )
+                        val envEnc = ZeroKnowledgeCrypto.encryptAesGcm(wrapKey, nextKeyB64, "ck:$circleId:$mUid")
+                        batch.set(
+                            envelopesRef.document(mUid),
+                            mapOf(
+                                "recipientUid" to mUid,
+                                "senderUid" to senderUid,
+                                "senderPublicKey" to myKeys.ecPublicKeyB64,
+                                "encryptedCircleKey" to envEnc,
+                                "version" to nextVer,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }.onFailure {
+                        Log.w(TAG, "Could not seal rotated key for $mUid in $circleId: ${it.message}")
+                    }
+                }
+            }
+
+        return runCatching {
+            batch.commit().await()
+            true
+        }.onFailure {
+            Log.w(TAG, "Failed to commit rotated keyEnvelopes for $circleId: ${it.message}")
+        }.getOrDefault(false)
     }
 
     suspend fun clearBlockStoreBackup(uid: String) {

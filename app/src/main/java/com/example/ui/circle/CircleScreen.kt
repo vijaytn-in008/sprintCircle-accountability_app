@@ -194,6 +194,7 @@ fun CircleScreen(
     onClearCircleDefaultSprint: (circleId: String) -> Unit = {},
     onApplyCircleDefaultSprint: (CircleDefaultSprint) -> Unit = {},
     isKeyExchangePending: Boolean = false,
+    onRetryKeySync: (circleId: String) -> Unit = {},
     latestReleaseUrl: String? = null,
     isGuest: Boolean = false,
     onConnectGoogleAccount: () -> Unit = {}
@@ -388,8 +389,16 @@ fun CircleScreen(
                             Text(
                                 text = "Exchanging end-to-end encryption keys with your circle. Shared progress unlocks automatically as soon as an active member syncs.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = tokens.textSecondary
+                                color = tokens.textSecondary,
+                                modifier = Modifier.weight(1f)
                             )
+                            TextButton(
+                                onClick = { onRetryKeySync(activeCircle.id) },
+                                enabled = !busy,
+                                modifier = Modifier.testTag("circle_retry_key_sync_button")
+                            ) {
+                                Text("Sync")
+                            }
                         }
                     }
                 }

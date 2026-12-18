@@ -842,6 +842,55 @@ test("Zero-Knowledge E2EE: vault backup owner-only, keyEnvelopes same-circle onl
     })
   );
 
+  // 2b. Rotating circle key envelope to version 2 succeeds; downgrading back to version 1 fails
+  await assertSucceeds(
+    dbA.collection("circles").doc(CIRCLE_1).collection("keyEnvelopes").doc(USER_B).set({
+      recipientUid: USER_B,
+      senderUid: USER_A,
+      senderPublicKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_TEST_KEY_A",
+      encryptedCircleKey: "e2ee:v1:aXYxMjM0NTY=:cm90YXRlZF9rZXk=",
+      version: 2,
+      updatedAt: pastTime(),
+    })
+  );
+  await assertFails(
+    dbA.collection("circles").doc(CIRCLE_1).collection("keyEnvelopes").doc(USER_B).set({
+      recipientUid: USER_B,
+      senderUid: USER_A,
+      senderPublicKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_TEST_KEY_A",
+      encryptedCircleKey: "e2ee:v1:aXYxMjM0NTY=:ZG93bmdyYWRl",
+      version: 1,
+      updatedAt: pastTime(),
+    })
+  );
+
+  // 2c. Admin/Owner can delete a member's keyEnvelope upon removal; joinRequest accepts optional e2eePublicKey
+  await assertSucceeds(
+    dbA.collection("circles").doc(CIRCLE_1).collection("keyEnvelopes").doc(USER_B).delete()
+  );
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("invites").doc("E2EE99").set({
+      circleId: CIRCLE_1,
+      circleName: "Encrypted Circle",
+      createdBy: USER_A,
+      expiresAt: futureTime(),
+      maxUses: 10,
+      uses: 0,
+      revoked: false,
+      createdAt: now,
+    });
+  });
+  await assertSucceeds(
+    dbC.collection("circles").doc(CIRCLE_1).collection("joinRequests").doc(USER_C).set({
+      uid: USER_C,
+      displayName: "Charlie",
+      avatarColor: "#3B82F6",
+      inviteCode: "E2EE99",
+      e2eePublicKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_TEST_KEY_C",
+      createdAt: pastTime(),
+    })
+  );
+
   // 3. Encrypted personal habit & encrypted circle to-do & encrypted published summary are accepted
   await assertSucceeds(
     dbA.collection("users").doc(USER_A).collection("sprints").doc("es1").set({

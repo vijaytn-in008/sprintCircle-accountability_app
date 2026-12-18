@@ -724,12 +724,15 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                         }
                 }
             }
-            if (uid != null && !repository.hasCircleKey(uid, circle.id) && !circleEnvelopeJobs.containsKey(circle.id)) {
+            if (uid != null && !circleEnvelopeJobs.containsKey(circle.id)) {
                 circleEnvelopeJobs[circle.id] = viewModelScope.launch {
                     repository.observeMyCircleKeyEnvelope(circle.id, uid)
                         .catch { Log.w(TAG, "Circle envelope error (${circle.id})", it) }
-                        .collect { hasEnvelope ->
-                            if (hasEnvelope) {
+                        .collect { env ->
+                            val localVer = repository.getLocalCircleKeyVersion(uid, circle.id)
+                            val needsSync = env.exists &&
+                                (!repository.hasCircleKey(uid, circle.id) || env.version > localVer)
+                            if (needsSync) {
                                 val currentMembers = _uiState.value.membersByCircle[circle.id].orEmpty()
                                 syncCircleKeyForMembers(circle, currentMembers)
                             }
@@ -740,6 +743,43 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         syncAllCircleOverviewSummaries()
     }
 
+    fun retryCircleKeySync(circleId: String) {
+        val uid = _uiState.value.userProfile?.uid ?: return
+        val circle = _uiState.value.circles.firstOrNull { it.id == circleId } ?: return
+        val members = _uiState.value.membersByCircle[circleId].orEmpty()
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyAction = true) }
+            val changed = runCatching {
+                repository.syncCircleKeyEnvelopes(uid, circle.id, circle.ownerUid, members)
+            }.getOrDefault(false)
+            val hasKey = repository.hasCircleKey(uid, circle.id)
+            _uiState.update { state ->
+                val nextMissing = if (hasKey) state.missingKeyCircleIds - circle.id else state.missingKeyCircleIds + circle.id
+                state.copy(
+                    busyAction = false,
+                    missingKeyCircleIds = nextMissing,
+                    circleKeysVersion = if (changed) state.circleKeysVersion + 1 else state.circleKeysVersion
+                )
+            }
+            if (changed) {
+                overviewSummaryJobs.keys.filter { it.startsWith("${circle.id}:") }.forEach {
+                    overviewSummaryJobs.remove(it)?.cancel()
+                }
+                syncAllCircleOverviewSummaries()
+                if (_uiState.value.activeCircle?.id == circle.id) {
+                    observedDefaultSprintCircleId = null
+                    clearPeerListeners()
+                    refreshActiveCircleObservers()
+                }
+                scheduleDebouncedPublish()
+            }
+            showMessage(
+                if (hasKey) "Encryption keys synced with '${circle.name}'."
+                else "Waiting for another member of '${circle.name}' to come online and seal your key."
+            )
+        }
+    }
+
     private fun syncCircleKeyForMembers(circle: Circle, members: List<CircleMember>) {
         val uid = _uiState.value.userProfile?.uid ?: return
         viewModelScope.launch {
@@ -747,9 +787,6 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                 repository.syncCircleKeyEnvelopes(uid, circle.id, circle.ownerUid, members)
             }.getOrDefault(false)
             val hasKey = repository.hasCircleKey(uid, circle.id)
-            if (hasKey) {
-                circleEnvelopeJobs.remove(circle.id)?.cancel()
-            }
             _uiState.update { state ->
                 val nextMissing = if (hasKey) {
                     state.missingKeyCircleIds - circle.id
@@ -1762,9 +1799,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun approveJoinRequest(circleId: String, request: JoinRequest) {
+        val approverUid = _uiState.value.userProfile?.uid ?: return
         viewModelScope.launch {
             try {
-                repository.approveJoinRequest(circleId, request)
+                repository.approveJoinRequest(circleId, request, approverUid)
                 showMessage("${request.displayName} joined the circle!")
             } catch (e: Exception) {
                 showMessage(FirestoreErrorHandler.friendlyMessage(e))
@@ -1822,10 +1860,34 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         val uid = state.userProfile?.uid ?: return
         val circle = state.circles.firstOrNull { it.id == circleId } ?: return
         val callerIsOwner = circle.ownerUid == uid
+        val remainingMembers = state.membersByCircle[circleId]
+            .orEmpty()
+            .filter { it.memberUid() != targetUid }
         viewModelScope.launch {
             try {
-                repository.removeMember(circleId, targetUid, callerIsOwner)
-                showMessage("$targetName was removed from the circle.")
+                val rotated = repository.removeMember(
+                    circleId = circleId,
+                    targetUid = targetUid,
+                    callerUid = uid,
+                    callerIsOwner = callerIsOwner,
+                    remainingMembers = remainingMembers
+                )
+                if (rotated) {
+                    _uiState.update { it.copy(circleKeysVersion = it.circleKeysVersion + 1) }
+                    overviewSummaryJobs.keys.filter { it.startsWith("$circleId:") }.forEach {
+                        overviewSummaryJobs.remove(it)?.cancel()
+                    }
+                    syncAllCircleOverviewSummaries()
+                    if (_uiState.value.activeCircle?.id == circleId) {
+                        observedDefaultSprintCircleId = null
+                        clearPeerListeners()
+                        refreshActiveCircleObservers()
+                    }
+                    scheduleDebouncedPublish()
+                    showMessage("$targetName was removed and circle encryption keys were rotated.")
+                } else {
+                    showMessage("$targetName was removed from the circle.")
+                }
             } catch (e: Exception) {
                 showMessage(FirestoreErrorHandler.friendlyMessage(e))
             }

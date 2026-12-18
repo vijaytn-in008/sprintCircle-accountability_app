@@ -773,6 +773,7 @@ private fun SprintCircleAppRoot(
                                                         currentTab = HomeTab.TODAY
                                                     },
                                                     isKeyExchangePending = state.activeCircle?.id?.let { it in state.missingKeyCircleIds } == true,
+                                                    onRetryKeySync = viewModel::retryCircleKeySync,
                                                     latestReleaseUrl = state.latestReleaseUrl,
                                                     isGuest = state.isGuest,
                                                     onConnectGoogleAccount = connectGoogleFromGuest

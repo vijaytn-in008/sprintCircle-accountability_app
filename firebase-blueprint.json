@@ -145,6 +145,7 @@
         "photoUrl": { "type": "string" },
         "avatarColor": { "type": "string" },
         "inviteCode": { "type": "string" },
+        "e2eePublicKey": { "type": "string", "description": "Optional Base64 P-256 ECDH public key so approving admins can seal the circle key immediately." },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "avatarColor", "inviteCode", "createdAt"]
