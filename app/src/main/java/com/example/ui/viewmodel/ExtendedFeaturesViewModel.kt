@@ -1,0 +1,1017 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.AppConfig
+import com.example.data.local.LocalGuestStore
+import com.example.data.model.Circle
+import com.example.data.model.CircleMember
+import com.example.data.model.CircleTodo
+import com.example.data.model.DayCheer
+import com.example.data.model.ExtendedSharingEvaluator
+import com.example.data.model.GoalPeriodType
+import com.example.data.model.PeerScreenTimeSnapshot
+import com.example.data.model.PeriodReview
+import com.example.data.model.PersonalGoal
+import com.example.data.model.PersonalScreenTime
+import com.example.data.model.PersonalTodo
+import com.example.data.model.PublishedGoal
+import com.example.data.model.PublishedReview
+import com.example.data.model.PublishedScheduleEvent
+import com.example.data.model.ScheduleEvent
+import com.example.data.model.ScheduleShareMode
+import com.example.data.model.ScreenTimeGrant
+import com.example.data.model.ScreenTimeGrantStatus
+import com.example.data.model.ScreenTimeLevel
+import com.example.data.model.ShareMode
+import com.example.data.model.SprintDateUtils
+import com.example.data.repository.ExtendedFeaturesRepository
+import com.example.data.screentime.ScreenTimeUsageReader
+import com.example.firebase.FirestoreErrorHandler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "ExtendedVM"
+
+data class ActiveScreenTimeViewer(
+    val circleId: String,
+    val circleName: String,
+    val grant: ScreenTimeGrant
+)
+
+data class ExtendedFeaturesUiState(
+    // Prompt 2: To-dos & Schedule
+    val personalTodos: List<PersonalTodo> = emptyList(),
+    val circleTodosByCircle: Map<String, List<CircleTodo>> = emptyMap(),
+    val personalSchedule: List<ScheduleEvent> = emptyList(),
+    val peerScheduleInActiveCircle: Map<String, List<PublishedScheduleEvent>> = emptyMap(),
+
+    // Prompt 2: Goals & Reviews
+    val personalGoals: List<PersonalGoal> = emptyList(),
+    val personalReviews: List<PeriodReview> = emptyList(),
+    val peerGoalsInActiveCircle: Map<String, List<PublishedGoal>> = emptyMap(),
+    val peerReviewsInActiveCircle: Map<String, List<PublishedReview>> = emptyMap(),
+
+    // Prompt 3: Opt-in Screen Time with explicit consent
+    val hasUsageAccess: Boolean = false,
+    val personalScreenTimeByDate: Map<String, PersonalScreenTime> = emptyMap(),
+    val ownerGrantsByCircle: Map<String, List<ScreenTimeGrant>> = emptyMap(),
+    val viewerGrantsByCircle: Map<String, List<ScreenTimeGrant>> = emptyMap(),
+    val peerScreenTimeInActiveCircle: Map<String, PeerScreenTimeSnapshot> = emptyMap(),
+    val refreshingUsage: Boolean = false,
+
+    // Prompt 4: Day Cheers (keyed by "ownerUid:date" in active circle)
+    val cheersByOwnerDate: Map<String, List<DayCheer>> = emptyMap(),
+
+    val message: String? = null
+) {
+    val todayScreenTime: PersonalScreenTime?
+        get() = personalScreenTimeByDate[SprintDateUtils.todayIso()]
+
+    fun activeViewersAcrossCircles(circles: List<Circle>): List<ActiveScreenTimeViewer> {
+        val circleNameById = circles.associate { it.id to it.name }
+        return ownerGrantsByCircle.flatMap { (cid, grants) ->
+            grants.filter { it.grantStatus() == ScreenTimeGrantStatus.ACCEPTED }.map { grant ->
+                ActiveScreenTimeViewer(
+                    circleId = cid,
+                    circleName = circleNameById[cid] ?: "Circle",
+                    grant = grant
+                )
+            }
+        }
+    }
+
+    fun pendingIncomingRequests(circleId: String): List<ScreenTimeGrant> =
+        ownerGrantsByCircle[circleId].orEmpty()
+            .filter { it.grantStatus() == ScreenTimeGrantStatus.PENDING }
+}
+
+/**
+ * Modular ViewModel coordinating Prompts 2, 3, and 4 so SprintCircleViewModel stays focused.
+ * Driven reactively by the signed-in user's circles and membership metadata via [syncContext].
+ */
+class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repo = ExtendedFeaturesRepository(application)
+    private val guestStore = LocalGuestStore.getInstance(application)
+
+    private val _uiState = MutableStateFlow(ExtendedFeaturesUiState())
+    val uiState: StateFlow<ExtendedFeaturesUiState> = _uiState.asStateFlow()
+
+    private var currentUid: String? = null
+    private var currentIsGuest: Boolean = false
+    private var currentVaultReady: Boolean = false
+    private var currentCircleKeysVersion: Int = 0
+    private var currentDisplayName: String = "Member"
+    private var currentCircles: List<Circle> = emptyList()
+    private var currentMembersByCircle: Map<String, List<CircleMember>> = emptyMap()
+    private var currentActiveCircleId: String? = null
+
+    // Listener jobs
+    private var personalJobs: Job? = null
+    private val circleTodoJobs = mutableMapOf<String, Job>()
+    private val ownerGrantJobs = mutableMapOf<String, Job>()
+    private val viewerGrantJobs = mutableMapOf<String, Job>()
+
+    private val peerScheduleJobs = mutableMapOf<String, Job>()
+    private val peerGoalsJobs = mutableMapOf<String, Job>()
+    private val peerReviewsJobs = mutableMapOf<String, Job>()
+    private val peerScreenTimeTotalJobs = mutableMapOf<String, Job>()
+    private val peerScreenTimeAppsJobs = mutableMapOf<String, Job>()
+    private val cheerJobs = mutableMapOf<String, Job>()
+
+    // Debounced publishing jobs
+    private var schedulePublishJob: Job? = null
+    private var goalsPublishJob: Job? = null
+    private var reviewsPublishJob: Job? = null
+
+    init {
+        refreshUsageAccessStatus()
+    }
+
+    /**
+     * Synchronize the active user, joined circles, members, and selected circle from the primary ViewModel.
+     */
+    fun syncContext(
+        uid: String?,
+        displayName: String,
+        circles: List<Circle>,
+        membersByCircle: Map<String, List<CircleMember>>,
+        activeCircleId: String?,
+        vaultReady: Boolean = true,
+        circleKeysVersion: Int = 0,
+        isGuest: Boolean = false
+    ) {
+        currentDisplayName = displayName.ifBlank { "Member" }
+        val uidChanged = uid != currentUid
+        val guestChanged = isGuest != currentIsGuest
+        val vaultJustUnlocked = vaultReady && !currentVaultReady
+        val circleKeysChanged = circleKeysVersion != currentCircleKeysVersion
+        val activeCircleChanged = activeCircleId != currentActiveCircleId
+
+        currentCircles = circles
+        currentMembersByCircle = membersByCircle
+        currentActiveCircleId = activeCircleId
+        currentVaultReady = vaultReady
+        currentCircleKeysVersion = circleKeysVersion
+        currentIsGuest = isGuest
+
+        if (isGuest) {
+            if (uidChanged || guestChanged) {
+                currentUid = uid
+                cancelAllListeners()
+                loadGuestExtendedState()
+                refreshScreenTimeFromDevice(silent = true)
+            }
+            return
+        }
+
+        if (uidChanged || guestChanged) {
+            currentUid = uid
+            cancelAllListeners()
+            if (uid == null) {
+                _uiState.value = ExtendedFeaturesUiState(
+                    hasUsageAccess = ScreenTimeUsageReader.hasUsageAccess(getApplication())
+                )
+                return
+            }
+            if (vaultReady) {
+                startSignedInExtendedSession(uid)
+            }
+        } else if (vaultJustUnlocked && uid != null) {
+            startSignedInExtendedSession(uid)
+        }
+
+        if (uid == null || !vaultReady) return
+
+        if (circleKeysChanged) {
+            circleTodoJobs.values.forEach { it.cancel() }
+            circleTodoJobs.clear()
+            clearActiveCirclePeerListeners()
+            scheduleDebouncedSchedulePublish()
+            scheduleDebouncedGoalsPublish()
+            scheduleDebouncedReviewsPublish()
+            reconcileScreenTimePublishingForAllCircles()
+        }
+
+        syncPerCircleListeners(uid, circles)
+        if (activeCircleChanged) {
+            clearActiveCirclePeerListeners()
+        }
+        syncActiveCirclePeerListeners(uid)
+        syncPeerScreenTimeListeners(uid)
+    }
+
+    private fun loadGuestExtendedState() {
+        _uiState.value = ExtendedFeaturesUiState(
+            personalTodos = guestStore.getTodos(),
+            personalSchedule = guestStore.getScheduleEvents(),
+            personalGoals = guestStore.getGoals(),
+            personalReviews = guestStore.getReviews(),
+            hasUsageAccess = ScreenTimeUsageReader.hasUsageAccess(getApplication()),
+            personalScreenTimeByDate = guestStore.getScreenTimeByDate()
+        )
+    }
+
+    private fun startSignedInExtendedSession(uid: String) {
+        viewModelScope.launch {
+            if (guestStore.hasExtendedDataToMigrate()) {
+                val snap = guestStore.snapshotExtendedData()
+                val ok = runCatching { repo.migrateGuestExtendedDataToCloud(uid, snap) }.getOrDefault(false)
+                if (ok) {
+                    guestStore.clearExtendedData()
+                }
+            }
+            runCatching { repo.migrateLegacyPlaintextIfNeeded(uid) }
+        }
+        startPersonalListeners(uid)
+        refreshScreenTimeFromDevice(silent = true)
+    }
+
+    private fun startPersonalListeners(uid: String) {
+        personalJobs?.cancel()
+        personalJobs = viewModelScope.launch {
+            launch {
+                repo.observePersonalTodos(uid)
+                    .catch { Log.w(TAG, "personalTodos error", it) }
+                    .collect { todos -> _uiState.update { it.copy(personalTodos = todos) } }
+            }
+            launch {
+                repo.observePersonalScheduleEvents(uid)
+                    .catch { Log.w(TAG, "personalSchedule error", it) }
+                    .collect { events ->
+                        _uiState.update { it.copy(personalSchedule = events) }
+                        scheduleDebouncedSchedulePublish()
+                    }
+            }
+            launch {
+                repo.observePersonalGoals(uid)
+                    .catch { Log.w(TAG, "personalGoals error", it) }
+                    .collect { goals ->
+                        _uiState.update { it.copy(personalGoals = goals) }
+                        scheduleDebouncedGoalsPublish()
+                    }
+            }
+            launch {
+                repo.observePersonalReviews(uid)
+                    .catch { Log.w(TAG, "personalReviews error", it) }
+                    .collect { reviews ->
+                        _uiState.update { it.copy(personalReviews = reviews) }
+                        scheduleDebouncedReviewsPublish()
+                    }
+            }
+            launch {
+                repo.observePersonalScreenTime(uid)
+                    .catch { Log.w(TAG, "personalScreenTime error", it) }
+                    .collect { byDate ->
+                        _uiState.update { it.copy(personalScreenTimeByDate = byDate) }
+                        reconcileScreenTimePublishingForAllCircles()
+                    }
+            }
+        }
+    }
+
+    private fun syncPerCircleListeners(uid: String, circles: List<Circle>) {
+        val activeIds = circles.map { it.id }.toSet()
+
+        (circleTodoJobs.keys - activeIds).forEach { cid ->
+            circleTodoJobs.remove(cid)?.cancel()
+            _uiState.update { it.copy(circleTodosByCircle = it.circleTodosByCircle - cid) }
+        }
+        (ownerGrantJobs.keys - activeIds).forEach { cid ->
+            ownerGrantJobs.remove(cid)?.cancel()
+            _uiState.update { it.copy(ownerGrantsByCircle = it.ownerGrantsByCircle - cid) }
+        }
+        (viewerGrantJobs.keys - activeIds).forEach { cid ->
+            viewerGrantJobs.remove(cid)?.cancel()
+            _uiState.update { it.copy(viewerGrantsByCircle = it.viewerGrantsByCircle - cid) }
+        }
+
+        circles.forEach { circle ->
+            val cid = circle.id
+            if (!circleTodoJobs.containsKey(cid)) {
+                circleTodoJobs[cid] = viewModelScope.launch {
+                    repo.observeCircleTodos(cid)
+                        .catch { Log.w(TAG, "circleTodos($cid) error", it) }
+                        .collect { todos ->
+                            _uiState.update { it.copy(circleTodosByCircle = it.circleTodosByCircle + (cid to todos)) }
+                        }
+                }
+            }
+            if (!ownerGrantJobs.containsKey(cid)) {
+                ownerGrantJobs[cid] = viewModelScope.launch {
+                    repo.observeScreenTimeGrantsAsOwner(cid, uid)
+                        .catch { Log.w(TAG, "ownerGrants($cid) error", it) }
+                        .collect { grants ->
+                            _uiState.update { it.copy(ownerGrantsByCircle = it.ownerGrantsByCircle + (cid to grants)) }
+                            reconcileScreenTimePublishing(cid, grants)
+                        }
+                }
+            }
+            if (!viewerGrantJobs.containsKey(cid)) {
+                viewerGrantJobs[cid] = viewModelScope.launch {
+                    repo.observeScreenTimeGrantsAsViewer(cid, uid)
+                        .catch { Log.w(TAG, "viewerGrants($cid) error", it) }
+                        .collect { grants ->
+                            _uiState.update { it.copy(viewerGrantsByCircle = it.viewerGrantsByCircle + (cid to grants)) }
+                            if (cid == currentActiveCircleId) {
+                                syncPeerScreenTimeListeners(uid)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    private fun syncActiveCirclePeerListeners(uid: String) {
+        val cid = currentActiveCircleId ?: return
+        val members = currentMembersByCircle[cid].orEmpty()
+        val me = members.firstOrNull { it.memberUid() == uid } ?: return
+
+        val allowedSchedKeys = mutableSetOf<String>()
+        val allowedGoalKeys = mutableSetOf<String>()
+        val allowedRevKeys = mutableSetOf<String>()
+
+        members.filter { it.memberUid() != uid }.forEach { peer ->
+            val peerUid = peer.memberUid()
+            val key = "$cid:$peerUid"
+
+            if (ExtendedSharingEvaluator.evaluateSchedule(me, peer).canView) {
+                allowedSchedKeys += key
+                if (!peerScheduleJobs.containsKey(key)) {
+                    peerScheduleJobs[key] = viewModelScope.launch {
+                        repo.observePeerPublishedSchedule(cid, peerUid).collect { list ->
+                            _uiState.update {
+                                it.copy(peerScheduleInActiveCircle = it.peerScheduleInActiveCircle + (peerUid to list))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (ExtendedSharingEvaluator.evaluateGoals(me, peer).canView) {
+                allowedGoalKeys += key
+                if (!peerGoalsJobs.containsKey(key)) {
+                    peerGoalsJobs[key] = viewModelScope.launch {
+                        repo.observePeerPublishedGoals(cid, peerUid).collect { list ->
+                            _uiState.update {
+                                it.copy(peerGoalsInActiveCircle = it.peerGoalsInActiveCircle + (peerUid to list))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (ExtendedSharingEvaluator.evaluateReviews(me, peer).canView) {
+                allowedRevKeys += key
+                if (!peerReviewsJobs.containsKey(key)) {
+                    peerReviewsJobs[key] = viewModelScope.launch {
+                        repo.observePeerPublishedReviews(cid, peerUid).collect { list ->
+                            _uiState.update {
+                                it.copy(peerReviewsInActiveCircle = it.peerReviewsInActiveCircle + (peerUid to list))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        (peerScheduleJobs.keys - allowedSchedKeys).forEach { k ->
+            peerScheduleJobs.remove(k)?.cancel()
+            val pUid = k.substringAfter(":")
+            _uiState.update { it.copy(peerScheduleInActiveCircle = it.peerScheduleInActiveCircle - pUid) }
+        }
+        (peerGoalsJobs.keys - allowedGoalKeys).forEach { k ->
+            peerGoalsJobs.remove(k)?.cancel()
+            val pUid = k.substringAfter(":")
+            _uiState.update { it.copy(peerGoalsInActiveCircle = it.peerGoalsInActiveCircle - pUid) }
+        }
+        (peerReviewsJobs.keys - allowedRevKeys).forEach { k ->
+            peerReviewsJobs.remove(k)?.cancel()
+            val pUid = k.substringAfter(":")
+            _uiState.update { it.copy(peerReviewsInActiveCircle = it.peerReviewsInActiveCircle - pUid) }
+        }
+    }
+
+    private fun syncPeerScreenTimeListeners(uid: String) {
+        val cid = currentActiveCircleId ?: return
+        val today = SprintDateUtils.todayIso()
+        val viewerGrants = _uiState.value.viewerGrantsByCircle[cid].orEmpty()
+
+        val allowedTotalKeys = mutableSetOf<String>()
+        val allowedAppsKeys = mutableSetOf<String>()
+
+        viewerGrants.forEach { grant ->
+            val peerUid = grant.ownerUid
+            if (peerUid == uid || peerUid.isBlank()) return@forEach
+            val key = "$cid:$peerUid"
+
+            if (grant.grantStatus() == ScreenTimeGrantStatus.ACCEPTED) {
+                allowedTotalKeys += key
+                if (!peerScreenTimeTotalJobs.containsKey(key)) {
+                    peerScreenTimeTotalJobs[key] = viewModelScope.launch {
+                        repo.observePeerScreenTimeTotal(cid, peerUid, today).collect { totalDoc ->
+                            _uiState.update { s ->
+                                val prev = s.peerScreenTimeInActiveCircle[peerUid]
+                                    ?: PeerScreenTimeSnapshot(grant = grant)
+                                s.copy(
+                                    peerScreenTimeInActiveCircle = s.peerScreenTimeInActiveCircle +
+                                        (peerUid to prev.copy(grant = grant, todayTotalMinutes = totalDoc?.totalMinutes))
+                                )
+                            }
+                        }
+                    }
+                }
+                if (grant.grantLevel() == ScreenTimeLevel.TOTAL_AND_APPS) {
+                    allowedAppsKeys += key
+                    if (!peerScreenTimeAppsJobs.containsKey(key)) {
+                        peerScreenTimeAppsJobs[key] = viewModelScope.launch {
+                            repo.observePeerScreenTimeApps(cid, peerUid, today).collect { appsDoc ->
+                                _uiState.update { s ->
+                                    val prev = s.peerScreenTimeInActiveCircle[peerUid]
+                                        ?: PeerScreenTimeSnapshot(grant = grant)
+                                    s.copy(
+                                        peerScreenTimeInActiveCircle = s.peerScreenTimeInActiveCircle +
+                                            (peerUid to prev.copy(grant = grant, topApps = appsDoc?.topApps.orEmpty()))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Revoke/pause immediately clears snapshot & cancels listeners
+        (peerScreenTimeTotalJobs.keys - allowedTotalKeys).forEach { k ->
+            peerScreenTimeTotalJobs.remove(k)?.cancel()
+            val pUid = k.substringAfter(":")
+            _uiState.update { it.copy(peerScreenTimeInActiveCircle = it.peerScreenTimeInActiveCircle - pUid) }
+        }
+        (peerScreenTimeAppsJobs.keys - allowedAppsKeys).forEach { k ->
+            peerScreenTimeAppsJobs.remove(k)?.cancel()
+            val pUid = k.substringAfter(":")
+            _uiState.update { s ->
+                val cur = s.peerScreenTimeInActiveCircle[pUid]
+                if (cur != null) {
+                    s.copy(peerScreenTimeInActiveCircle = s.peerScreenTimeInActiveCircle + (pUid to cur.copy(topApps = emptyList())))
+                } else s
+            }
+        }
+    }
+
+    private fun clearActiveCirclePeerListeners() {
+        peerScheduleJobs.values.forEach { it.cancel() }
+        peerScheduleJobs.clear()
+        peerGoalsJobs.values.forEach { it.cancel() }
+        peerGoalsJobs.clear()
+        peerReviewsJobs.values.forEach { it.cancel() }
+        peerReviewsJobs.clear()
+        peerScreenTimeTotalJobs.values.forEach { it.cancel() }
+        peerScreenTimeTotalJobs.clear()
+        peerScreenTimeAppsJobs.values.forEach { it.cancel() }
+        peerScreenTimeAppsJobs.clear()
+        cheerJobs.values.forEach { it.cancel() }
+        cheerJobs.clear()
+        _uiState.update {
+            it.copy(
+                peerScheduleInActiveCircle = emptyMap(),
+                peerGoalsInActiveCircle = emptyMap(),
+                peerReviewsInActiveCircle = emptyMap(),
+                peerScreenTimeInActiveCircle = emptyMap(),
+                cheersByOwnerDate = emptyMap()
+            )
+        }
+    }
+
+    private fun cancelAllListeners() {
+        personalJobs?.cancel()
+        schedulePublishJob?.cancel()
+        goalsPublishJob?.cancel()
+        reviewsPublishJob?.cancel()
+        circleTodoJobs.values.forEach { it.cancel() }
+        circleTodoJobs.clear()
+        ownerGrantJobs.values.forEach { it.cancel() }
+        ownerGrantJobs.clear()
+        viewerGrantJobs.values.forEach { it.cancel() }
+        viewerGrantJobs.clear()
+        clearActiveCirclePeerListeners()
+    }
+
+    // =========================================================================
+    // DEBOUNCED SANITIZED PUBLISHING (SCHEDULE, GOALS, REVIEWS)
+    // =========================================================================
+
+    private fun scheduleDebouncedSchedulePublish() {
+        if (currentIsGuest) return
+        schedulePublishJob?.cancel()
+        schedulePublishJob = viewModelScope.launch {
+            delay(AppConfig.PUBLISH_DEBOUNCE_MS)
+            val uid = currentUid ?: return@launch
+            val events = _uiState.value.personalSchedule
+            currentCircles.forEach { circle ->
+                val me = currentMembersByCircle[circle.id]?.firstOrNull { it.memberUid() == uid }
+                if (me != null && me.sharesAnySchedule()) {
+                    repo.publishScheduleToCircle(circle.id, uid, me.scheduleShareMode(), events)
+                }
+            }
+        }
+    }
+
+    private fun scheduleDebouncedGoalsPublish() {
+        if (currentIsGuest) return
+        goalsPublishJob?.cancel()
+        goalsPublishJob = viewModelScope.launch {
+            delay(AppConfig.PUBLISH_DEBOUNCE_MS)
+            val uid = currentUid ?: return@launch
+            val goals = _uiState.value.personalGoals
+            currentCircles.forEach { circle ->
+                val me = currentMembersByCircle[circle.id]?.firstOrNull { it.memberUid() == uid }
+                if (me != null && me.sharesAnyGoals()) {
+                    repo.publishGoalsToCircle(circle.id, uid, goals)
+                }
+            }
+        }
+    }
+
+    private fun scheduleDebouncedReviewsPublish() {
+        if (currentIsGuest) return
+        reviewsPublishJob?.cancel()
+        reviewsPublishJob = viewModelScope.launch {
+            delay(AppConfig.PUBLISH_DEBOUNCE_MS)
+            val uid = currentUid ?: return@launch
+            val reviews = _uiState.value.personalReviews
+            currentCircles.forEach { circle ->
+                val me = currentMembersByCircle[circle.id]?.firstOrNull { it.memberUid() == uid }
+                if (me != null && me.sharesAnyReviews()) {
+                    repo.publishReviewsToCircle(circle.id, uid, reviews)
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // PROMPT 2 ACTIONS: TO-DOS, SCHEDULE, GOALS, REVIEWS & SHARING
+    // =========================================================================
+
+    fun addPersonalTodo(title: String, dueDate: String?) {
+        if (title.isBlank()) return
+        if (currentIsGuest) {
+            val next = guestStore.addTodo(title, dueDate)
+            _uiState.update { it.copy(personalTodos = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.addPersonalTodo(uid, title, dueDate)
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun togglePersonalTodo(todoId: String, done: Boolean) {
+        if (currentIsGuest) {
+            val next = guestStore.toggleTodo(todoId, done)
+            _uiState.update { it.copy(personalTodos = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.togglePersonalTodo(uid, todoId, done)
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun deletePersonalTodo(todoId: String) {
+        if (currentIsGuest) {
+            val next = guestStore.deleteTodo(todoId)
+            _uiState.update { it.copy(personalTodos = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.deletePersonalTodo(uid, todoId)
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun addCircleTodo(
+        circleId: String,
+        title: String,
+        assigneeUid: String?,
+        assigneeName: String?,
+        dueDate: String?
+    ) {
+        val uid = currentUid ?: return
+        if (title.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repo.addCircleTodo(circleId, uid, title, assigneeUid, assigneeName, dueDate)
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun toggleCircleTodo(circleId: String, todoId: String, done: Boolean) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.toggleCircleTodo(circleId, todoId, uid, done)
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun deleteCircleTodo(circleId: String, todoId: String) {
+        viewModelScope.launch {
+            try {
+                repo.deleteCircleTodo(circleId, todoId)
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun addScheduleEvent(title: String, date: String, startMinute: Int, endMinute: Int, notes: String) {
+        if (title.isBlank()) return
+        if (currentIsGuest) {
+            val next = guestStore.addScheduleEvent(title, date, startMinute, endMinute, notes)
+            _uiState.update { it.copy(personalSchedule = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.addScheduleEvent(uid, title, date, startMinute, endMinute, notes)
+                scheduleDebouncedSchedulePublish()
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun deleteScheduleEvent(eventId: String) {
+        if (currentIsGuest) {
+            val next = guestStore.deleteScheduleEvent(eventId)
+            _uiState.update { it.copy(personalSchedule = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.deleteScheduleEvent(uid, eventId)
+                scheduleDebouncedSchedulePublish()
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun addGoal(title: String, periodType: GoalPeriodType, periodKey: String) {
+        if (title.isBlank()) return
+        if (currentIsGuest) {
+            val next = guestStore.addGoal(title, periodType, periodKey)
+            _uiState.update { it.copy(personalGoals = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.addGoal(uid, title, periodType, periodKey)
+                scheduleDebouncedGoalsPublish()
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun updateGoalProgress(goalId: String, progress: Int) {
+        val clamped = progress.coerceIn(0, 100)
+        if (currentIsGuest) {
+            val next = guestStore.updateGoalProgress(goalId, clamped)
+            _uiState.update { it.copy(personalGoals = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        // Optimistic UI update
+        _uiState.update { state ->
+            state.copy(
+                personalGoals = state.personalGoals.map {
+                    if (it.id == goalId) it.copy(progress = clamped) else it
+                }
+            )
+        }
+        viewModelScope.launch {
+            try {
+                repo.updateGoalProgress(uid, goalId, clamped)
+                scheduleDebouncedGoalsPublish()
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun deleteGoal(goalId: String) {
+        if (currentIsGuest) {
+            val next = guestStore.deleteGoal(goalId)
+            _uiState.update { it.copy(personalGoals = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.deleteGoal(uid, goalId)
+                scheduleDebouncedGoalsPublish()
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun savePeriodReview(
+        periodType: GoalPeriodType,
+        periodKey: String,
+        wins: String,
+        misses: String,
+        nextFocus: String
+    ) {
+        if (currentIsGuest) {
+            val next = guestStore.savePeriodReview(periodType, periodKey, wins, misses, nextFocus)
+            _uiState.update { it.copy(personalReviews = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.savePeriodReview(uid, periodType, periodKey, wins, misses, nextFocus)
+                scheduleDebouncedReviewsPublish()
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun updateExtendedSharing(
+        circleId: String,
+        shareGoals: ShareMode,
+        shareGoalsWith: List<String>,
+        shareReviews: ShareMode,
+        shareReviewsWith: List<String>,
+        shareSchedule: ScheduleShareMode,
+        shareScheduleAudience: ShareMode,
+        shareScheduleWith: List<String>
+    ) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.updateExtendedCircleSharing(
+                    circleId = circleId,
+                    uid = uid,
+                    shareGoals = shareGoals,
+                    shareGoalsWith = shareGoalsWith,
+                    shareReviews = shareReviews,
+                    shareReviewsWith = shareReviewsWith,
+                    shareSchedule = shareSchedule,
+                    shareScheduleAudience = shareScheduleAudience,
+                    shareScheduleWith = shareScheduleWith
+                )
+
+                val sharesG = shareGoals == ShareMode.ALL || (shareGoals == ShareMode.SELECTED && shareGoalsWith.isNotEmpty())
+                if (sharesG) {
+                    repo.publishGoalsToCircle(circleId, uid, _uiState.value.personalGoals)
+                } else {
+                    repo.deletePublishedGoalsFromCircle(circleId, uid)
+                }
+
+                val sharesR = shareReviews == ShareMode.ALL || (shareReviews == ShareMode.SELECTED && shareReviewsWith.isNotEmpty())
+                if (sharesR) {
+                    repo.publishReviewsToCircle(circleId, uid, _uiState.value.personalReviews)
+                } else {
+                    repo.deletePublishedReviewsFromCircle(circleId, uid)
+                }
+
+                val sharesS = shareSchedule != ScheduleShareMode.NONE &&
+                    (shareScheduleAudience == ShareMode.ALL ||
+                        (shareScheduleAudience == ShareMode.SELECTED && shareScheduleWith.isNotEmpty()))
+                if (sharesS) {
+                    repo.publishScheduleToCircle(circleId, uid, shareSchedule, _uiState.value.personalSchedule)
+                } else {
+                    repo.deletePublishedScheduleFromCircle(circleId, uid)
+                }
+
+                emitMessage("Sharing settings updated.")
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun setLeaderboardOptIn(circleId: String, optIn: Boolean) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.setLeaderboardOptIn(circleId, uid, optIn)
+                emitMessage(
+                    if (optIn) "You're now visible on this circle's leaderboard."
+                    else "Hidden from this circle's leaderboard."
+                )
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    // =========================================================================
+    // PROMPT 3 ACTIONS: SCREEN TIME CONSENT, READ & CONDITIONAL PUBLISH/DELETE
+    // =========================================================================
+
+    fun refreshUsageAccessStatus() {
+        val granted = ScreenTimeUsageReader.hasUsageAccess(getApplication())
+        _uiState.update { it.copy(hasUsageAccess = granted) }
+    }
+
+    fun refreshScreenTimeFromDevice(silent: Boolean = false) {
+        val uid = currentUid ?: return
+        val hasAccess = ScreenTimeUsageReader.hasUsageAccess(getApplication())
+        _uiState.update { it.copy(hasUsageAccess = hasAccess) }
+        if (!hasAccess) {
+            if (!silent) emitMessage("Enable Usage Access first to read today's screen time.")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(refreshingUsage = true) }
+            try {
+                val record = withContext(Dispatchers.IO) {
+                    ScreenTimeUsageReader.readTodayScreenTime(getApplication())
+                }
+                if (record != null) {
+                    if (currentIsGuest) {
+                        val updatedMap = guestStore.saveScreenTime(record)
+                        _uiState.update { it.copy(personalScreenTimeByDate = updatedMap) }
+                    } else {
+                        repo.savePersonalScreenTime(uid, record)
+                        _uiState.update {
+                            it.copy(personalScreenTimeByDate = it.personalScreenTimeByDate + (record.date to record))
+                        }
+                        reconcileScreenTimePublishingForAllCircles()
+                    }
+                    if (!silent) emitMessage("Screen time refreshed privately.")
+                }
+            } catch (e: Exception) {
+                if (!silent) emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            } finally {
+                _uiState.update { it.copy(refreshingUsage = false) }
+            }
+        }
+    }
+
+    fun requestScreenTime(
+        circleId: String,
+        targetOwnerUid: String,
+        targetOwnerName: String,
+        shareMineToo: Boolean,
+        myShareLevel: ScreenTimeLevel
+    ) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.requestScreenTimeAccess(
+                    circleId = circleId,
+                    myUid = uid,
+                    myName = currentDisplayName,
+                    targetOwnerUid = targetOwnerUid,
+                    targetOwnerName = targetOwnerName,
+                    shareMineToo = shareMineToo,
+                    myShareLevel = myShareLevel
+                )
+                emitMessage(
+                    if (shareMineToo) {
+                        "Requested $targetOwnerName's screen time and shared yours (${myShareLevel.shortLabel})."
+                    } else {
+                        "Screen time request sent to $targetOwnerName."
+                    }
+                )
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun updateScreenTimeGrant(
+        circleId: String,
+        grantId: String,
+        status: ScreenTimeGrantStatus,
+        level: ScreenTimeLevel
+    ) {
+        viewModelScope.launch {
+            try {
+                repo.respondToScreenTimeGrant(circleId, grantId, status, level)
+                val msg = when (status) {
+                    ScreenTimeGrantStatus.ACCEPTED -> "Sharing screen time (${level.shortLabel})."
+                    ScreenTimeGrantStatus.DECLINED -> "Request declined."
+                    ScreenTimeGrantStatus.PAUSED -> "Screen time sharing paused immediately."
+                    ScreenTimeGrantStatus.REVOKED -> "Screen time access revoked immediately."
+                    ScreenTimeGrantStatus.PENDING -> "Updated."
+                }
+                emitMessage(msg)
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    /**
+     * Strictly enforces Prompt 3 publishing contract:
+     * - Publish screen time ONLY while at least one ACCEPTED grant exists in the circle.
+     * - Publish top apps ONLY while at least one ACCEPTED grant has TOTAL_AND_APPS.
+     * - Delete published screen time immediately when 0 ACCEPTED grants remain!
+     */
+    private fun reconcileScreenTimePublishingForAllCircles() {
+        _uiState.value.ownerGrantsByCircle.forEach { (cid, grants) ->
+            reconcileScreenTimePublishing(cid, grants)
+        }
+    }
+
+    private fun reconcileScreenTimePublishing(circleId: String, ownerGrants: List<ScreenTimeGrant>) {
+        val uid = currentUid ?: return
+        val accepted = ownerGrants.filter { it.grantStatus() == ScreenTimeGrantStatus.ACCEPTED }
+        val wantsApps = accepted.any { it.grantLevel() == ScreenTimeLevel.TOTAL_AND_APPS }
+        val todayRecord = _uiState.value.todayScreenTime
+
+        viewModelScope.launch {
+            if (accepted.isEmpty()) {
+                repo.deleteAllPublishedScreenTimeFromCircle(circleId, uid)
+            } else {
+                if (todayRecord != null) {
+                    repo.publishScreenTimeToCircle(circleId, uid, todayRecord, publishApps = wantsApps)
+                }
+                if (!wantsApps) {
+                    repo.deletePublishedScreenTimeAppsFromCircle(circleId, uid)
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // PROMPT 4 ACTIONS: DAY CHEERS (ONLY ON DAYS ALLOWED TO VIEW)
+    // =========================================================================
+
+    fun ensureObservingCheers(circleId: String, ownerUid: String, date: String) {
+        val key = "$circleId:$ownerUid:$date"
+        if (cheerJobs.containsKey(key)) return
+        val mapKey = "$ownerUid:$date"
+        cheerJobs[key] = viewModelScope.launch {
+            repo.observeDayCheers(circleId, ownerUid, date).collect { cheers ->
+                _uiState.update { s ->
+                    s.copy(cheersByOwnerDate = s.cheersByOwnerDate + (mapKey to cheers))
+                }
+            }
+        }
+    }
+
+    fun toggleDayCheer(circleId: String, ownerUid: String, date: String, emoji: String) {
+        val uid = currentUid ?: return
+        val mapKey = "$ownerUid:$date"
+        val existingMine = _uiState.value.cheersByOwnerDate[mapKey]?.firstOrNull { it.cheererUid == uid }
+        viewModelScope.launch {
+            try {
+                if (existingMine != null && existingMine.emoji == emoji) {
+                    repo.removeDayCheer(circleId, ownerUid, date, uid)
+                } else {
+                    repo.sendDayCheer(circleId, ownerUid, date, uid, currentDisplayName, emoji)
+                }
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    private fun emitMessage(msg: String) {
+        _uiState.update { it.copy(message = msg) }
+    }
+
+    fun clearMessage() {
+        _uiState.update { it.copy(message = null) }
+    }
+}

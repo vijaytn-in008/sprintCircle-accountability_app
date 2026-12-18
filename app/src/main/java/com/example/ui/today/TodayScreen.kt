@@ -1,0 +1,1279 @@
+package com.example.ui.today
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.model.HabitPrivacy
+import com.example.data.model.HabitType
+import com.example.data.model.PersonalDay
+import com.example.data.model.PersonalHabit
+import com.example.data.model.PersonalSprint
+import com.example.data.model.SprintDateUtils
+import com.example.data.model.SprintStats
+import com.example.data.model.UserProfile
+import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CircleMemberOption
+import com.example.ui.components.HabitVisibilitySheet
+import com.example.ui.components.SprintCheckControl
+import com.example.ui.components.SprintDivider
+import com.example.ui.components.SprintEmptyState
+import com.example.ui.components.SprintProgressRing
+import com.example.ui.components.SprintSectionHeader
+import com.example.ui.components.SprintStatusBadge
+import com.example.ui.components.SprintSurface
+import com.example.ui.components.habitPrivacyDisplayLabel
+import com.example.ui.components.habitPrivacyIcon
+import com.example.ui.components.habitPrivacyTintBg
+import com.example.ui.components.habitPrivacyTintFg
+import com.example.ui.theme.LocalSprintTokens
+import com.example.ui.theme.MonoFontFamily
+import kotlinx.coroutines.delay
+import java.time.LocalTime
+import kotlin.math.roundToInt
+
+@Composable
+fun TodayScreen(
+    userProfile: UserProfile? = null,
+    activeSprint: PersonalSprint?,
+    selectedDate: String,
+    activeHabits: List<PersonalHabit>,
+    myDays: Map<String, PersonalDay>,
+    stats: SprintStats,
+    circlesCount: Int,
+    firstRunHintDismissed: Boolean,
+    partnerHintName: String?,
+    onSelectDate: (String) -> Unit,
+    onToggleHabit: (String) -> Unit,
+    onQuickAddHabit: (name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
+    onUpdateHabit: (habitId: String, name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
+    onSetHabitPrivacy: (habitId: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
+    onArchiveHabit: (habitId: String) -> Unit,
+    onDeleteHabit: (habitId: String) -> Unit,
+    onSaveReflection: (freshness: Int?, dayRating: Int?, win: String) -> Unit,
+    onDismissFirstRunHint: () -> Unit,
+    onDismissPartnerHint: () -> Unit,
+    onGoToCircleInvite: () -> Unit,
+    onImportPdfClick: () -> Unit,
+    onOpenAiCreator: () -> Unit = {},
+    onOpenSprintAnalytics: () -> Unit = {},
+    onOpenScreenTime: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
+    circleMemberOptions: List<CircleMemberOption> = emptyList()
+) {
+    val tokens = LocalSprintTokens.current
+    val todayIso = remember { SprintDateUtils.todayIso() }
+    val isFutureDate = selectedDate > todayIso
+    val day = myDays[selectedDate] ?: PersonalDay(id = selectedDate, date = selectedDate)
+    val doneIds = day.doneHabitIds.toSet()
+
+    val sprintDates = remember(activeSprint?.startDate, activeSprint?.endDate) {
+        if (activeSprint != null) SprintDateUtils.datesInRange(activeSprint.startDate, activeSprint.endDate)
+        else listOf(selectedDate)
+    }
+    val dateIndex = sprintDates.indexOf(selectedDate).coerceAtLeast(0)
+
+    // Quick-add state
+    var quickName by rememberSaveable { mutableStateOf("") }
+    var quickType by rememberSaveable { mutableStateOf(HabitType.TO_PURSUE) }
+    var quickPrivacy by rememberSaveable { mutableStateOf(HabitPrivacy.SHARED) }
+    var quickVisibleToUids by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var showQuickVisibilitySheet by remember { mutableStateOf(false) }
+    var showMoreAddFields by rememberSaveable { mutableStateOf(false) }
+    var quickIdentity by rememberSaveable { mutableStateOf("") }
+    var quickTarget by rememberSaveable { mutableStateOf("") }
+
+    // Edit habit & per-habit visibility sheet state
+    var editingHabit by remember { mutableStateOf<PersonalHabit?>(null) }
+    var visibilityHabit by remember { mutableStateOf<PersonalHabit?>(null) }
+
+    // Reflection local state (auto-saves smoothly)
+    var freshnessVal by remember(selectedDate, day.freshness) {
+        mutableFloatStateOf((day.freshness ?: 0).toFloat())
+    }
+    var dayRatingVal by remember(selectedDate, day.dayRating) {
+        mutableFloatStateOf((day.dayRating ?: 0).toFloat())
+    }
+    var winText by remember(selectedDate) { mutableStateOf(day.win) }
+    LaunchedEffect(day.win, selectedDate) {
+        if (day.win != winText && winText.isBlank()) {
+            winText = day.win
+        }
+    }
+    LaunchedEffect(winText, selectedDate) {
+        if (winText != day.win && !isFutureDate) {
+            delay(500)
+            onSaveReflection(
+                freshnessVal.roundToInt().takeIf { it in 1..10 },
+                dayRatingVal.roundToInt().takeIf { it in 1..10 },
+                winText
+            )
+        }
+    }
+
+    val pursueHabits = remember(activeHabits) { activeHabits.filter { it.habitType() == HabitType.TO_PURSUE } }
+    val quitHabits = remember(activeHabits) { activeHabits.filter { it.habitType() == HabitType.TO_QUIT } }
+    val doneTodayCount = remember(activeHabits, doneIds) { activeHabits.count { it.id in doneIds } }
+
+    val greeting = remember {
+        val hour = LocalTime.now().hour
+        when {
+            hour < 12 -> "Good morning"
+            hour < 18 -> "Good afternoon"
+            else -> "Good evening"
+        }
+    }
+    val firstName = userProfile?.displayName?.trim()?.substringBefore(" ").orEmpty()
+
+    val motivationalLine = remember(doneTodayCount, activeHabits.size, isFutureDate, stats.currentStreak) {
+        when {
+            isFutureDate -> "Future date — locked until it arrives."
+            activeHabits.isEmpty() -> "Add your first habit below to start tracking."
+            doneTodayCount >= activeHabits.size -> "All habits complete. Momentum locked in."
+            doneTodayCount == 0 -> "One small check-in gets the day moving."
+            doneTodayCount * 2 >= activeHabits.size -> "Past halfway — keep the streak alive."
+            else -> "${activeHabits.size - doneTodayCount} remaining for today."
+        }
+    }
+
+    // Horizontal swipe to move between dates smoothly
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(dateIndex, sprintDates) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAccum = 0f },
+                    onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
+                    onDragEnd = {
+                        if (dragAccum > 110f && dateIndex > 0) {
+                            onSelectDate(sprintDates[dateIndex - 1])
+                        } else if (dragAccum < -110f && dateIndex < sprintDates.lastIndex) {
+                            onSelectDate(sprintDates[dateIndex + 1])
+                        }
+                        dragAccum = 0f
+                    }
+                )
+            },
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // 1. Personal Command Center Header
+            item(key = "today_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (firstName.isNotBlank()) "$greeting, $firstName" else greeting,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = SprintDateUtils.formatPrettyDate(selectedDate) +
+                                (activeSprint?.title?.let { " · $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textSecondary
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = tokens.surface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, tokens.divider),
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenSprintAnalytics)
+                                .testTag("today_open_sprint_analytics")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoGraph,
+                                    contentDescription = "Sprint Analytics",
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            color = tokens.surface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, tokens.divider),
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenScreenTime)
+                                .testTag("today_open_screen_time")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Smartphone,
+                                    contentDescription = "Screen Time",
+                                    tint = tokens.textSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        if (userProfile != null) {
+                            AvatarBadge(
+                                name = userProfile.displayName,
+                                colorHex = userProfile.avatarColor,
+                                photoUrl = userProfile.photoUrl,
+                                size = 40.dp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onOpenProfile)
+                                    .testTag("today_avatar_profile")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Interactive Compact Date Strip (with locked future indicator)
+            item(key = "today_date_strip") {
+                val windowDates = remember(sprintDates, dateIndex) {
+                    val start = (dateIndex - 3).coerceAtLeast(0)
+                    val end = (start + 6).coerceAtMost(sprintDates.lastIndex)
+                    val adjustedStart = (end - 6).coerceAtLeast(0)
+                    sprintDates.subList(adjustedStart, end + 1)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = { if (dateIndex > 0) onSelectDate(sprintDates[dateIndex - 1]) },
+                        enabled = dateIndex > 0,
+                        modifier = Modifier.size(34.dp).testTag("today_prev_day")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Previous day",
+                            tint = if (dateIndex > 0) tokens.textSecondary else tokens.divider
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        windowDates.forEach { d ->
+                            val isSelected = d == selectedDate
+                            val isToday = d == todayIso
+                            val isFuture = d > todayIso
+                            val dayDone = myDays[d]?.doneHabitIds?.size ?: 0
+                            val hasActivity = dayDone > 0
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        when {
+                                            isSelected -> tokens.accent
+                                            isToday -> tokens.surfaceVariant
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                                    .clickable { onSelectDate(d) }
+                                    .padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = SprintDateUtils.formatWeekdayInitial(d),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) Color.White.copy(alpha = 0.85f) else tokens.textSecondary
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = SprintDateUtils.formatDayNumber(d),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = when {
+                                        isSelected -> Color.White
+                                        isFuture -> tokens.textSecondary.copy(alpha = 0.45f)
+                                        else -> tokens.textPrimary
+                                    }
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isSelected -> Color.White
+                                                hasActivity -> tokens.accent
+                                                else -> Color.Transparent
+                                            }
+                                        )
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { if (dateIndex < sprintDates.lastIndex) onSelectDate(sprintDates[dateIndex + 1]) },
+                        enabled = dateIndex < sprintDates.lastIndex,
+                        modifier = Modifier.size(34.dp).testTag("today_next_day")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Next day",
+                            tint = if (dateIndex < sprintDates.lastIndex) tokens.textSecondary else tokens.divider
+                        )
+                    }
+                }
+            }
+
+            // Optional partner invite hint after PDF import
+            if (!partnerHintName.isNullOrBlank()) {
+                item(key = "partner_invite_hint") {
+                    SprintSurface(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.GroupAdd, contentDescription = null, tint = tokens.accent)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Invite $partnerHintName?", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Create an invite code in Circles to share progress mutually.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                            TextButton(onClick = {
+                                onDismissPartnerHint()
+                                onGoToCircleInvite()
+                            }) { Text("Invite") }
+                            IconButton(onClick = onDismissPartnerHint) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // First-run privacy hint
+            if (!firstRunHintDismissed) {
+                item(key = "first_run_hint") {
+                    SprintSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        elevated = false,
+                        contentPadding = PaddingValues(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Log your day once — everything auto-saves. Tap any habit's privacy badge to switch Shared, Masked, or Private.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onDismissFirstRunHint,
+                                modifier = Modifier.testTag("dismiss_first_run_hint")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss hint", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Hero Daily Progress Module (Apple Fitness ring + crisp stats + Sprint Analytics link)
+            item(key = "hero_daily_progress") {
+                SprintSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        SprintProgressRing(
+                            done = doneTodayCount,
+                            total = activeHabits.size,
+                            size = 108.dp,
+                            strokeWidth = 10.dp
+                        )
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SprintStatusBadge(
+                                    label = "${stats.currentStreak}d streak",
+                                    icon = Icons.Rounded.LocalFireDepartment,
+                                    tint = if (stats.currentStreak > 0) tokens.warning else tokens.textSecondary,
+                                    background = if (stats.currentStreak > 0) tokens.warningSubtle else tokens.surfaceVariant
+                                )
+                                SprintStatusBadge(
+                                    label = if (circlesCount == 0) "Solo" else "$circlesCount circle${if (circlesCount == 1) "" else "s"}",
+                                    tint = tokens.textSecondary,
+                                    background = tokens.surfaceVariant
+                                )
+                            }
+
+                            Text(
+                                text = motivationalLine,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textPrimary
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onOpenSprintAnalytics)
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Sprint overview · ${stats.overallRatePercent}% overall",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tokens.accent,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (isFutureDate) {
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            color = tokens.warningSubtle,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = tokens.warning, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Future date locked — switch back to today to check off habits.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Sleek Inline Quick-Add Habit Strip
+            item(key = "quick_add_bar") {
+                SprintSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = quickName,
+                            onValueChange = { quickName = it.take(100) },
+                            placeholder = { Text("Quick-add habit…", color = tokens.textSecondary) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("today_quick_add_input")
+                        )
+                        Surface(
+                            color = privacyTintBg(quickPrivacy),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .testTag("quick_add_privacy_button")
+                                .clickable { showQuickVisibilitySheet = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = privacyIcon(quickPrivacy),
+                                    contentDescription = "Habit privacy: ${quickPrivacy.label}",
+                                    tint = privacyTintFg(quickPrivacy),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (quickName.trim().isNotEmpty()) tokens.accent else tokens.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .testTag("today_quick_add_submit")
+                                .clickable(enabled = quickName.trim().isNotEmpty()) {
+                                    onQuickAddHabit(
+                                        quickName.trim(),
+                                        quickType,
+                                        quickIdentity.trim(),
+                                        quickTarget.trim(),
+                                        quickPrivacy,
+                                        quickVisibleToUids
+                                    )
+                                    quickName = ""
+                                    quickIdentity = ""
+                                    quickTarget = ""
+                                    showMoreAddFields = false
+                                }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Add habit",
+                                    tint = if (quickName.trim().isNotEmpty()) Color.White else tokens.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = quickType == HabitType.TO_PURSUE,
+                            onClick = { quickType = HabitType.TO_PURSUE },
+                            label = { Text("To Pursue") },
+                            modifier = Modifier.testTag("quick_add_pursue_chip")
+                        )
+                        FilterChip(
+                            selected = quickType == HabitType.TO_QUIT,
+                            onClick = { quickType = HabitType.TO_QUIT },
+                            label = { Text("To Quit") },
+                            modifier = Modifier.testTag("quick_add_quit_chip")
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            onClick = { showMoreAddFields = !showMoreAddFields },
+                            modifier = Modifier.testTag("quick_add_more_toggle")
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (showMoreAddFields) "Less" else "Details")
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showMoreAddFields, enter = expandVertically() + fadeIn()) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Privacy: ${quickPrivacy.label} — ${quickPrivacy.description}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textSecondary
+                            )
+                            OutlinedTextField(
+                                value = quickIdentity,
+                                onValueChange = { quickIdentity = it.take(80) },
+                                label = { Text("Identity label (optional)") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = quickTarget,
+                                onValueChange = { quickTarget = it.take(40) },
+                                label = { Text("Target (optional)") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = tokens.accentSubtle,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .testTag("today_open_ai_creator")
+                                .clickable(onClick = onOpenAiCreator)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = tokens.accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Ask Gemini",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tokens.accent,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = tokens.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, tokens.divider),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .testTag("today_import_file_button")
+                                .clickable(onClick = onImportPdfClick)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = tokens.textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Import file",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tokens.textPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Empty State when no habits exist
+            if (activeHabits.isEmpty()) {
+                item(key = "empty_habits") {
+                    SprintSurface(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            SprintEmptyState(
+                                icon = Icons.Rounded.CheckCircle,
+                                title = "Start your daily rhythm",
+                                subtitle = "Add habits above, tell or text Gemini your routine, or import Excel, Word, PDF, or CSV trackers.",
+                                actionLabel = "Tell or text Gemini",
+                                onAction = onOpenAiCreator,
+                                modifier = Modifier.testTag("today_empty_ai_creator")
+                            )
+                            TextButton(
+                                onClick = onImportPdfClick,
+                                modifier = Modifier.testTag("today_empty_import_pdf")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Import any tracker file")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Compact Divided List: To Pursue
+            if (pursueHabits.isNotEmpty()) {
+                item(key = "section_pursue") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SprintSectionHeader(
+                            title = "To Pursue",
+                            trailingText = "${pursueHabits.count { it.id in doneIds }}/${pursueHabits.size}"
+                        )
+                        SprintSurface(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            pursueHabits.forEachIndexed { idx, habit ->
+                                CompactHabitRow(
+                                    habit = habit,
+                                    checked = habit.id in doneIds,
+                                    enabled = !isFutureDate,
+                                    onToggle = { onToggleHabit(habit.id) },
+                                    onCyclePrivacy = { visibilityHabit = habit },
+                                    onEdit = { editingHabit = habit }
+                                )
+                                if (idx < pursueHabits.lastIndex) {
+                                    SprintDivider(modifier = Modifier.padding(start = 52.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7. Compact Divided List: To Quit
+            if (quitHabits.isNotEmpty()) {
+                item(key = "section_quit") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SprintSectionHeader(
+                            title = "To Quit · Tick when clean",
+                            trailingText = "${quitHabits.count { it.id in doneIds }}/${quitHabits.size}"
+                        )
+                        SprintSurface(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(0.dp)
+                        ) {
+                            quitHabits.forEachIndexed { idx, habit ->
+                                CompactHabitRow(
+                                    habit = habit,
+                                    checked = habit.id in doneIds,
+                                    enabled = !isFutureDate,
+                                    onToggle = { onToggleHabit(habit.id) },
+                                    onCyclePrivacy = { visibilityHabit = habit },
+                                    onEdit = { editingHabit = habit }
+                                )
+                                if (idx < quitHabits.lastIndex) {
+                                    SprintDivider(modifier = Modifier.padding(start = 52.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. Personal Journal: Daily Reflection
+            item(key = "daily_reflection_journal") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SprintSectionHeader(
+                        title = "Daily Reflection",
+                        trailingText = "Auto-saved"
+                    )
+                    SprintSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Text(
+                            text = "Private by default — shared only in circles where you enable Reflections.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textSecondary
+                        )
+                        Spacer(Modifier.height(14.dp))
+
+                        // After-Sleep Freshness
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("After-Sleep Freshness", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                            Text(
+                                text = if (freshnessVal.roundToInt() in 1..10) "${freshnessVal.roundToInt()}/10" else "—",
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = tokens.accent
+                            )
+                        }
+                        Slider(
+                            value = freshnessVal,
+                            enabled = !isFutureDate,
+                            onValueChange = { freshnessVal = it },
+                            onValueChangeFinished = {
+                                onSaveReflection(
+                                    freshnessVal.roundToInt().takeIf { it in 1..10 },
+                                    dayRatingVal.roundToInt().takeIf { it in 1..10 },
+                                    winText
+                                )
+                            },
+                            valueRange = 0f..10f,
+                            steps = 9,
+                            colors = SliderDefaults.colors(
+                                thumbColor = tokens.accent,
+                                activeTrackColor = tokens.accent,
+                                inactiveTrackColor = tokens.surfaceVariant
+                            ),
+                            modifier = Modifier.testTag("freshness_slider")
+                        )
+
+                        Spacer(Modifier.height(8.dp))
+
+                        // Overall Day Rating
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Overall Day Rating", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                            Text(
+                                text = if (dayRatingVal.roundToInt() in 1..10) "${dayRatingVal.roundToInt()}/10" else "—",
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = tokens.success
+                            )
+                        }
+                        Slider(
+                            value = dayRatingVal,
+                            enabled = !isFutureDate,
+                            onValueChange = { dayRatingVal = it },
+                            onValueChangeFinished = {
+                                onSaveReflection(
+                                    freshnessVal.roundToInt().takeIf { it in 1..10 },
+                                    dayRatingVal.roundToInt().takeIf { it in 1..10 },
+                                    winText
+                                )
+                            },
+                            valueRange = 0f..10f,
+                            steps = 9,
+                            colors = SliderDefaults.colors(
+                                thumbColor = tokens.success,
+                                activeTrackColor = tokens.success,
+                                inactiveTrackColor = tokens.surfaceVariant
+                            ),
+                            modifier = Modifier.testTag("day_rating_slider")
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+
+                        OutlinedTextField(
+                            value = winText,
+                            enabled = !isFutureDate,
+                            onValueChange = { winText = it.take(300) },
+                            label = { Text("Small Daily Win") },
+                            placeholder = { Text("Write one win or lesson from today…") },
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("small_daily_win_input")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    editingHabit?.let { habit ->
+        EditHabitDialog(
+            habit = habit,
+            memberOptions = circleMemberOptions,
+            onDismiss = { editingHabit = null },
+            onSave = { name, type, identity, target, privacy, visibleToUids ->
+                onUpdateHabit(habit.id, name, type, identity, target, privacy, visibleToUids)
+                editingHabit = null
+            },
+            onArchive = {
+                onArchiveHabit(habit.id)
+                editingHabit = null
+            },
+            onDelete = {
+                onDeleteHabit(habit.id)
+                editingHabit = null
+            }
+        )
+    }
+
+    visibilityHabit?.let { habit ->
+        HabitVisibilitySheet(
+            habitName = habit.name,
+            initialPrivacy = habit.habitPrivacy(),
+            initialVisibleToUids = habit.visibleToUids,
+            sharedLocked = habit.sharedLocked,
+            memberOptions = circleMemberOptions,
+            onSave = { privacy, visibleToUids ->
+                onSetHabitPrivacy(habit.id, privacy, visibleToUids)
+            },
+            onDismiss = { visibilityHabit = null }
+        )
+    }
+
+    if (showQuickVisibilitySheet) {
+        HabitVisibilitySheet(
+            habitName = quickName.trim().ifBlank { "New habit" },
+            initialPrivacy = quickPrivacy,
+            initialVisibleToUids = quickVisibleToUids,
+            sharedLocked = false,
+            memberOptions = circleMemberOptions,
+            onSave = { privacy, visibleToUids ->
+                quickPrivacy = privacy
+                quickVisibleToUids = visibleToUids
+            },
+            onDismiss = { showQuickVisibilitySheet = false }
+        )
+    }
+}
+
+@Composable
+private fun CompactHabitRow(
+    habit: PersonalHabit,
+    checked: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    onCyclePrivacy: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val tokens = LocalSprintTokens.current
+    val privacy = habit.habitPrivacy()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("habit_card_${habit.id}")
+            .clickable(enabled = enabled, onClick = onToggle)
+            .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        SprintCheckControl(
+            checked = checked,
+            enabled = enabled,
+            onToggle = onToggle,
+            contentDescription = if (checked) "Mark ${habit.name} not done" else "Mark ${habit.name} done",
+            accentColor = if (habit.habitType() == HabitType.TO_QUIT) tokens.success else tokens.accent
+        )
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = habit.name,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = FontWeight.Medium,
+                    textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None
+                ),
+                color = if (checked) tokens.textSecondary else tokens.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = buildList {
+                if (habit.target.isNotBlank()) add(habit.target)
+                if (habit.identity.isNotBlank()) add(habit.identity)
+            }.joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Tactile privacy pill (tap to open full visibility & Selected People picker)
+        SprintStatusBadge(
+            label = habitPrivacyDisplayLabel(privacy, habit.visibleToUids, habit.sharedLocked),
+            icon = privacyIcon(privacy),
+            tint = privacyTintFg(privacy),
+            background = privacyTintBg(privacy),
+            onClick = onCyclePrivacy,
+            modifier = Modifier.testTag("habit_privacy_${habit.id}")
+        )
+
+        IconButton(
+            onClick = onEdit,
+            modifier = Modifier.testTag("habit_edit_${habit.id}")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Edit,
+                contentDescription = "Edit ${habit.name}",
+                tint = tokens.textSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditHabitDialog(
+    habit: PersonalHabit,
+    memberOptions: List<CircleMemberOption>,
+    onDismiss: () -> Unit,
+    onSave: (name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var name by remember { mutableStateOf(habit.name) }
+    var type by remember { mutableStateOf(habit.habitType()) }
+    var identity by remember { mutableStateOf(habit.identity) }
+    var target by remember { mutableStateOf(habit.target) }
+    var privacy by remember { mutableStateOf(habit.habitPrivacy()) }
+    var visibleToUids by remember { mutableStateOf(habit.visibleToUids) }
+    var showPeopleSheet by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit habit") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(100) },
+                    label = { Text("Habit name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = type == HabitType.TO_PURSUE,
+                        onClick = { type = HabitType.TO_PURSUE },
+                        label = { Text("To Pursue") }
+                    )
+                    FilterChip(
+                        selected = type == HabitType.TO_QUIT,
+                        onClick = { type = HabitType.TO_QUIT },
+                        label = { Text("To Quit") }
+                    )
+                }
+                OutlinedTextField(
+                    value = identity,
+                    onValueChange = { identity = it.take(80) },
+                    label = { Text("Identity label") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = target,
+                    onValueChange = { target = it.take(40) },
+                    label = { Text("Target (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Privacy", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    HabitPrivacy.entries.forEach { p ->
+                        val chipEnabled = !habit.sharedLocked || p == HabitPrivacy.SHARED
+                        FilterChip(
+                            selected = if (habit.sharedLocked) p == HabitPrivacy.SHARED else privacy == p,
+                            enabled = chipEnabled,
+                            onClick = {
+                                if (chipEnabled) {
+                                    privacy = p
+                                    if (p == HabitPrivacy.SELECTED) {
+                                        showPeopleSheet = true
+                                    }
+                                }
+                            },
+                            label = { Text(p.shortLabel) }
+                        )
+                    }
+                }
+                if (privacy == HabitPrivacy.SELECTED && !habit.sharedLocked) {
+                    TextButton(
+                        onClick = { showPeopleSheet = true },
+                        modifier = Modifier.testTag("edit_habit_choose_people")
+                    ) {
+                        Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (visibleToUids.isEmpty()) "Choose specific circle members"
+                            else "Visible to ${visibleToUids.size} selected ${if (visibleToUids.size == 1) "person" else "people"} (Tap to edit)"
+                        )
+                    }
+                }
+                Text(
+                    text = if (habit.sharedLocked) {
+                        "Part of your circle's default sprint — you can edit details, while visibility stays Shared."
+                    } else {
+                        privacy.description
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(onClick = onArchive) {
+                        Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Archive")
+                    }
+                    TextButton(onClick = onDelete) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        name.trim(),
+                        type,
+                        identity.trim(),
+                        target.trim(),
+                        privacy,
+                        if (privacy == HabitPrivacy.SELECTED) visibleToUids else emptyList()
+                    )
+                },
+                enabled = name.trim().isNotEmpty()
+            ) {
+                Text("Done")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+
+    if (showPeopleSheet) {
+        HabitVisibilitySheet(
+            habitName = name.trim().ifBlank { habit.name },
+            initialPrivacy = privacy,
+            initialVisibleToUids = visibleToUids,
+            sharedLocked = habit.sharedLocked,
+            memberOptions = memberOptions,
+            onSave = { newPrivacy, newUids ->
+                privacy = newPrivacy
+                visibleToUids = newUids
+            },
+            onDismiss = { showPeopleSheet = false }
+        )
+    }
+}
+
+@Composable
+fun privacyIcon(privacy: HabitPrivacy): ImageVector = habitPrivacyIcon(privacy)
+
+@Composable
+fun privacyTintBg(privacy: HabitPrivacy): Color = habitPrivacyTintBg(privacy)
+
+@Composable
+fun privacyTintFg(privacy: HabitPrivacy): Color = habitPrivacyTintFg(privacy)

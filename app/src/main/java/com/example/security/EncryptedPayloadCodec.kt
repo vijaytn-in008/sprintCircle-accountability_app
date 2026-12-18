@@ -1,0 +1,658 @@
+package com.example.security
+
+import com.example.data.model.AppUsageEntry
+import com.example.data.model.CircleDefaultSprint
+import com.example.data.model.CircleTodo
+import com.example.data.model.DayCheer
+import com.example.data.model.DefaultSprintHabitTemplate
+import com.example.data.model.HabitPrivacy
+import com.example.data.model.HabitType
+import com.example.data.model.PeriodReview
+import com.example.data.model.PersonalDay
+import com.example.data.model.PersonalGoal
+import com.example.data.model.PersonalHabit
+import com.example.data.model.PersonalScreenTime
+import com.example.data.model.PersonalSprint
+import com.example.data.model.PersonalTodo
+import com.example.data.model.PublishedDay
+import com.example.data.model.PublishedGoal
+import com.example.data.model.PublishedHabit
+import com.example.data.model.PublishedReflection
+import com.example.data.model.PublishedReview
+import com.example.data.model.PublishedScheduleEvent
+import com.example.data.model.PublishedScreenTimeApps
+import com.example.data.model.PublishedScreenTimeTotal
+import com.example.data.model.PublishedSummary
+import com.example.data.model.ScheduleEvent
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Serializes sensitive SprintCircle models to JSON and encrypts them with AES-256-GCM ("e2ee:v1:...")
+ * before writing to Firestore. On read, transparently decrypts "e2ee:v1:..." payloads and falls back
+ * gracefully for legacy unencrypted documents during one-time migration.
+ */
+object EncryptedPayloadCodec {
+
+    private fun aadUser(uid: String, kind: String) = "u:$uid:$kind"
+    private fun aadCircle(circleId: String, kind: String) = "c:$circleId:$kind"
+
+    private fun JSONObject.optNullableInt(key: String): Int? =
+        if (has(key) && !isNull(key)) optInt(key) else null
+
+    private fun JSONObject.optNullableString(key: String): String? =
+        if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotEmpty() } else null
+
+    private fun String?.toDoneIds(): List<String> = emptyList()
+
+    private fun JSONArray.toStringList(): List<String> =
+        (0 until length()).mapNotNull { idx -> optString(idx).takeIf { it.isNotBlank() } }
+
+    // =========================================================================
+    // 1. PERSONAL SPRINT, HABIT, DAY
+    // =========================================================================
+
+    fun encryptSprint(uid: String, vaultKey: ByteArray, sprint: PersonalSprint): String {
+        val json = JSONObject()
+            .put("title", sprint.title)
+            .put("startDate", sprint.startDate)
+            .put("endDate", sprint.endDate)
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "sprint"))
+    }
+
+    fun decryptSprint(uid: String, vaultKey: ByteArray?, sprint: PersonalSprint): PersonalSprint {
+        val raw = sprint.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return sprint
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "sprint")))
+            sprint.copy(
+                title = json.optString("title", sprint.title),
+                startDate = json.optString("startDate", sprint.startDate),
+                endDate = json.optString("endDate", sprint.endDate)
+            )
+        }.getOrDefault(sprint)
+    }
+
+    fun encryptHabit(uid: String, vaultKey: ByteArray, habit: PersonalHabit): String {
+        val json = JSONObject()
+            .put("name", habit.name)
+            .put("type", habit.type)
+            .put("identity", habit.identity)
+            .put("target", habit.target)
+            .put("order", habit.order)
+            .put("archived", habit.archived)
+            .put("privacy", if (habit.sharedLocked) HabitPrivacy.SHARED.name else habit.privacy)
+            .put("visibleToUids", JSONArray(habit.visibleToUids))
+            .put("sharedLocked", habit.sharedLocked)
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "habit"))
+    }
+
+    fun decryptHabit(uid: String, vaultKey: ByteArray?, habit: PersonalHabit): PersonalHabit {
+        val raw = habit.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return habit
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "habit")))
+            val sharedLocked = json.optBoolean("sharedLocked", habit.sharedLocked)
+            val privacy = if (sharedLocked) HabitPrivacy.SHARED.name else json.optString("privacy", habit.privacy)
+            val visArr = json.optJSONArray("visibleToUids")
+            val visibleToUids = visArr?.toStringList() ?: habit.visibleToUids
+            habit.copy(
+                name = json.optString("name", habit.name),
+                type = json.optString("type", habit.type),
+                identity = json.optString("identity", habit.identity),
+                target = json.optString("target", habit.target),
+                order = json.optInt("order", habit.order),
+                archived = json.optBoolean("archived", habit.archived),
+                privacy = privacy,
+                visibleToUids = visibleToUids,
+                sharedLocked = sharedLocked
+            )
+        }.getOrDefault(habit)
+    }
+
+    fun encryptPersonalDay(uid: String, vaultKey: ByteArray, day: PersonalDay): String {
+        val json = JSONObject()
+            .put("date", day.date)
+            .put("doneHabitIds", JSONArray(day.doneHabitIds))
+            .put("freshness", day.freshness ?: JSONObject.NULL)
+            .put("dayRating", day.dayRating ?: JSONObject.NULL)
+            .put("win", day.win)
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "day"))
+    }
+
+    fun decryptPersonalDay(uid: String, vaultKey: ByteArray?, day: PersonalDay): PersonalDay {
+        val raw = day.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return day
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "day")))
+            val arr = json.optJSONArray("doneHabitIds") ?: JSONArray()
+            day.copy(
+                date = json.optString("date", day.date),
+                doneHabitIds = arr.toStringList(),
+                freshness = json.optNullableInt("freshness"),
+                dayRating = json.optNullableInt("dayRating"),
+                win = json.optString("win", "")
+            )
+        }.getOrDefault(day)
+    }
+
+    // =========================================================================
+    // 2. CIRCLE DEFAULT SPRINT & PUBLISHED PROGRESS / DAYS / REFLECTIONS
+    // =========================================================================
+
+    fun encryptCircleDefaultSprint(
+        circleId: String,
+        circleKey: ByteArray,
+        template: CircleDefaultSprint
+    ): String {
+        val habitsArr = JSONArray()
+        template.habits.forEach { h ->
+            habitsArr.put(
+                JSONObject()
+                    .put("name", h.name)
+                    .put("type", h.type)
+                    .put("identity", h.identity)
+                    .put("target", h.target)
+            )
+        }
+        val json = JSONObject()
+            .put("title", template.title)
+            .put("sprintType", template.sprintType)
+            .put("durationDays", template.durationDays)
+            .put("habits", habitsArr)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "default_sprint"))
+    }
+
+    fun decryptCircleDefaultSprint(
+        circleId: String,
+        circleKey: ByteArray?,
+        template: CircleDefaultSprint
+    ): CircleDefaultSprint {
+        val raw = template.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return template
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "default_sprint")))
+            val arr = json.optJSONArray("habits") ?: JSONArray()
+            val habits = (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val name = obj.optString("name").trim()
+                if (name.isEmpty()) return@mapNotNull null
+                DefaultSprintHabitTemplate(
+                    name = name,
+                    type = HabitType.fromRaw(obj.optString("type")).name,
+                    identity = obj.optString("identity"),
+                    target = obj.optString("target")
+                )
+            }
+            template.copy(
+                title = json.optString("title", template.title),
+                sprintType = json.optString("sprintType", template.sprintType),
+                durationDays = json.optInt("durationDays", template.durationDays),
+                habits = habits
+            )
+        }.getOrDefault(template)
+    }
+
+    fun encryptPublishedSummary(
+        circleId: String,
+        circleKey: ByteArray,
+        summary: PublishedSummary
+    ): String {
+        val habitsArr = JSONArray()
+        summary.habits.forEach { h ->
+            habitsArr.put(
+                JSONObject()
+                    .put("id", h.id)
+                    .put("displayName", h.displayName)
+                    .put("type", h.type)
+                    .put("identity", h.identity)
+                    .put("target", h.target)
+                    .put("order", h.order)
+                    .put("masked", h.masked)
+                    .put("selective", h.selective)
+                    .put("visibleToUids", JSONArray(h.visibleToUids))
+            )
+        }
+        val json = JSONObject()
+            .put("sprintId", summary.sprintId)
+            .put("sprintTitle", summary.sprintTitle)
+            .put("startDate", summary.startDate)
+            .put("endDate", summary.endDate)
+            .put("habits", habitsArr)
+            .put("overallRatePercent", summary.overallRatePercent)
+            .put("weekAveragePercent", summary.weekAveragePercent)
+            .put("totalDone", summary.totalDone)
+            .put("totalPossible", summary.totalPossible)
+            .put("activeHabitsCount", summary.activeHabitsCount)
+            .put("currentStreak", summary.currentStreak)
+            .put("todayPercent", summary.todayPercent)
+            .put("todayDate", summary.todayDate)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_summary"))
+    }
+
+    fun decryptPublishedSummary(
+        circleId: String,
+        circleKey: ByteArray?,
+        summary: PublishedSummary
+    ): PublishedSummary {
+        val raw = summary.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw)) return summary
+        if (circleKey == null) {
+            return summary.copy(sprintTitle = "Syncing encrypted sprint…")
+        }
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_summary")))
+            val arr = json.optJSONArray("habits") ?: JSONArray()
+            val habits = (0 until arr.length()).mapNotNull { idx ->
+                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                PublishedHabit(
+                    id = o.optString("id"),
+                    displayName = o.optString("displayName"),
+                    type = o.optString("type", HabitType.TO_PURSUE.name),
+                    identity = o.optString("identity"),
+                    target = o.optString("target"),
+                    order = o.optInt("order", idx),
+                    masked = o.optBoolean("masked", false),
+                    selective = o.optBoolean("selective", false),
+                    visibleToUids = o.optJSONArray("visibleToUids")?.toStringList().orEmpty()
+                )
+            }
+            summary.copy(
+                sprintId = json.optString("sprintId", summary.sprintId),
+                sprintTitle = json.optString("sprintTitle", summary.sprintTitle),
+                startDate = json.optString("startDate", summary.startDate),
+                endDate = json.optString("endDate", summary.endDate),
+                habits = habits,
+                overallRatePercent = json.optInt("overallRatePercent", 0),
+                weekAveragePercent = json.optInt("weekAveragePercent", 0),
+                totalDone = json.optInt("totalDone", 0),
+                totalPossible = json.optInt("totalPossible", 0),
+                activeHabitsCount = json.optInt("activeHabitsCount", 0),
+                currentStreak = json.optInt("currentStreak", 0),
+                todayPercent = json.optInt("todayPercent", 0),
+                todayDate = json.optString("todayDate", "")
+            )
+        }.getOrDefault(summary)
+    }
+
+    fun encryptPublishedDay(circleId: String, circleKey: ByteArray, day: PublishedDay): String {
+        val json = JSONObject()
+            .put("date", day.date)
+            .put("doneHabitIds", JSONArray(day.doneHabitIds))
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_day"))
+    }
+
+    fun decryptPublishedDay(circleId: String, circleKey: ByteArray?, day: PublishedDay): PublishedDay {
+        val raw = day.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return day
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_day")))
+            val arr = json.optJSONArray("doneHabitIds") ?: JSONArray()
+            day.copy(
+                date = json.optString("date", day.date),
+                doneHabitIds = arr.toStringList()
+            )
+        }.getOrDefault(day)
+    }
+
+    fun encryptPublishedReflection(
+        circleId: String,
+        circleKey: ByteArray,
+        reflection: PublishedReflection
+    ): String {
+        val json = JSONObject()
+            .put("date", reflection.date)
+            .put("freshness", reflection.freshness ?: JSONObject.NULL)
+            .put("dayRating", reflection.dayRating ?: JSONObject.NULL)
+            .put("win", reflection.win)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_reflection"))
+    }
+
+    fun decryptPublishedReflection(
+        circleId: String,
+        circleKey: ByteArray?,
+        reflection: PublishedReflection
+    ): PublishedReflection {
+        val raw = reflection.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return reflection
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_reflection")))
+            reflection.copy(
+                date = json.optString("date", reflection.date),
+                freshness = json.optNullableInt("freshness"),
+                dayRating = json.optNullableInt("dayRating"),
+                win = json.optString("win", "")
+            )
+        }.getOrDefault(reflection)
+    }
+
+    // =========================================================================
+    // 3. TO-DOS, SCHEDULE, GOALS, REVIEWS
+    // =========================================================================
+
+    fun encryptPersonalTodo(uid: String, vaultKey: ByteArray, todo: PersonalTodo): String {
+        val json = JSONObject()
+            .put("title", todo.title)
+            .put("dueDate", todo.dueDate ?: JSONObject.NULL)
+            .put("done", todo.done)
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "todo"))
+    }
+
+    fun decryptPersonalTodo(uid: String, vaultKey: ByteArray?, todo: PersonalTodo): PersonalTodo {
+        val raw = todo.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return todo
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "todo")))
+            todo.copy(
+                title = json.optString("title", todo.title),
+                dueDate = json.optNullableString("dueDate"),
+                done = json.optBoolean("done", todo.done)
+            )
+        }.getOrDefault(todo)
+    }
+
+    fun encryptCircleTodo(circleId: String, circleKey: ByteArray, todo: CircleTodo): String {
+        val json = JSONObject()
+            .put("title", todo.title)
+            .put("assigneeUid", todo.assigneeUid ?: JSONObject.NULL)
+            .put("assigneeName", todo.assigneeName ?: JSONObject.NULL)
+            .put("dueDate", todo.dueDate ?: JSONObject.NULL)
+            .put("done", todo.done)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "circle_todo"))
+    }
+
+    fun decryptCircleTodo(circleId: String, circleKey: ByteArray?, todo: CircleTodo): CircleTodo {
+        val raw = todo.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw)) return todo
+        if (circleKey == null) return todo.copy(title = "Encrypted to-do")
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "circle_todo")))
+            todo.copy(
+                title = json.optString("title", todo.title),
+                assigneeUid = json.optNullableString("assigneeUid"),
+                assigneeName = json.optNullableString("assigneeName"),
+                dueDate = json.optNullableString("dueDate"),
+                done = json.optBoolean("done", todo.done)
+            )
+        }.getOrDefault(todo)
+    }
+
+    fun encryptScheduleEvent(uid: String, vaultKey: ByteArray, event: ScheduleEvent): String {
+        val json = JSONObject()
+            .put("title", event.title)
+            .put("date", event.date)
+            .put("startMinute", event.startMinute)
+            .put("endMinute", event.endMinute)
+            .put("notes", event.notes)
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "schedule"))
+    }
+
+    fun decryptScheduleEvent(uid: String, vaultKey: ByteArray?, event: ScheduleEvent): ScheduleEvent {
+        val raw = event.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return event
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "schedule")))
+            event.copy(
+                title = json.optString("title", event.title),
+                date = json.optString("date", event.date),
+                startMinute = json.optInt("startMinute", event.startMinute),
+                endMinute = json.optInt("endMinute", event.endMinute),
+                notes = json.optString("notes", "")
+            )
+        }.getOrDefault(event)
+    }
+
+    fun encryptPublishedScheduleEvent(
+        circleId: String,
+        circleKey: ByteArray,
+        event: PublishedScheduleEvent
+    ): String {
+        val json = JSONObject()
+            .put("title", if (event.busyOnly) "Busy" else event.title)
+            .put("date", event.date)
+            .put("startMinute", event.startMinute)
+            .put("endMinute", event.endMinute)
+            .put("notes", if (event.busyOnly) "" else event.notes)
+            .put("busyOnly", event.busyOnly)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_schedule"))
+    }
+
+    fun decryptPublishedScheduleEvent(
+        circleId: String,
+        circleKey: ByteArray?,
+        event: PublishedScheduleEvent
+    ): PublishedScheduleEvent {
+        val raw = event.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return event
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_schedule")))
+            event.copy(
+                title = json.optString("title", "Busy"),
+                date = json.optString("date", event.date),
+                startMinute = json.optInt("startMinute", event.startMinute),
+                endMinute = json.optInt("endMinute", event.endMinute),
+                notes = json.optString("notes", ""),
+                busyOnly = json.optBoolean("busyOnly", true)
+            )
+        }.getOrDefault(event)
+    }
+
+    fun encryptPersonalGoal(uid: String, vaultKey: ByteArray, goal: PersonalGoal): String {
+        val json = JSONObject()
+            .put("title", goal.title)
+            .put("periodType", goal.periodType)
+            .put("periodKey", goal.periodKey)
+            .put("progress", goal.progress)
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "goal"))
+    }
+
+    fun decryptPersonalGoal(uid: String, vaultKey: ByteArray?, goal: PersonalGoal): PersonalGoal {
+        val raw = goal.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return goal
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "goal")))
+            goal.copy(
+                title = json.optString("title", goal.title),
+                periodType = json.optString("periodType", goal.periodType),
+                periodKey = json.optString("periodKey", goal.periodKey),
+                progress = json.optInt("progress", 0)
+            )
+        }.getOrDefault(goal)
+    }
+
+    fun encryptPublishedGoal(circleId: String, circleKey: ByteArray, goal: PublishedGoal): String {
+        val json = JSONObject()
+            .put("title", goal.title)
+            .put("periodType", goal.periodType)
+            .put("periodKey", goal.periodKey)
+            .put("progress", goal.progress)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_goal"))
+    }
+
+    fun decryptPublishedGoal(circleId: String, circleKey: ByteArray?, goal: PublishedGoal): PublishedGoal {
+        val raw = goal.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return goal
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_goal")))
+            goal.copy(
+                title = json.optString("title", goal.title),
+                periodType = json.optString("periodType", goal.periodType),
+                periodKey = json.optString("periodKey", goal.periodKey),
+                progress = json.optInt("progress", 0)
+            )
+        }.getOrDefault(goal)
+    }
+
+    fun encryptPeriodReview(uid: String, vaultKey: ByteArray, review: PeriodReview): String {
+        val json = JSONObject()
+            .put("periodType", review.periodType)
+            .put("periodKey", review.periodKey)
+            .put("wins", review.wins)
+            .put("misses", review.misses)
+            .put("nextFocus", review.nextFocus)
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "review"))
+    }
+
+    fun decryptPeriodReview(uid: String, vaultKey: ByteArray?, review: PeriodReview): PeriodReview {
+        val raw = review.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return review
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "review")))
+            review.copy(
+                periodType = json.optString("periodType", review.periodType),
+                periodKey = json.optString("periodKey", review.periodKey),
+                wins = json.optString("wins", ""),
+                misses = json.optString("misses", ""),
+                nextFocus = json.optString("nextFocus", "")
+            )
+        }.getOrDefault(review)
+    }
+
+    fun encryptPublishedReview(circleId: String, circleKey: ByteArray, review: PublishedReview): String {
+        val json = JSONObject()
+            .put("periodType", review.periodType)
+            .put("periodKey", review.periodKey)
+            .put("wins", review.wins)
+            .put("misses", review.misses)
+            .put("nextFocus", review.nextFocus)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_review"))
+    }
+
+    fun decryptPublishedReview(circleId: String, circleKey: ByteArray?, review: PublishedReview): PublishedReview {
+        val raw = review.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return review
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_review")))
+            review.copy(
+                periodType = json.optString("periodType", review.periodType),
+                periodKey = json.optString("periodKey", review.periodKey),
+                wins = json.optString("wins", ""),
+                misses = json.optString("misses", ""),
+                nextFocus = json.optString("nextFocus", "")
+            )
+        }.getOrDefault(review)
+    }
+
+    // =========================================================================
+    // 4. SCREEN TIME & CHEERS
+    // =========================================================================
+
+    private fun appListToJson(apps: List<AppUsageEntry>): JSONArray {
+        val arr = JSONArray()
+        apps.forEach { a ->
+            arr.put(
+                JSONObject()
+                    .put("appName", a.appName)
+                    .put("packageName", a.packageName)
+                    .put("minutes", a.minutes)
+            )
+        }
+        return arr
+    }
+
+    private fun JSONArray.toAppUsageList(): List<AppUsageEntry> =
+        (0 until length()).mapNotNull { idx ->
+            val o = optJSONObject(idx) ?: return@mapNotNull null
+            AppUsageEntry(
+                appName = o.optString("appName"),
+                packageName = o.optString("packageName"),
+                minutes = o.optInt("minutes", 0)
+            )
+        }
+
+    fun encryptPersonalScreenTime(uid: String, vaultKey: ByteArray, entry: PersonalScreenTime): String {
+        val json = JSONObject()
+            .put("date", entry.date)
+            .put("totalMinutes", entry.totalMinutes)
+            .put("topApps", appListToJson(entry.topApps))
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "screentime"))
+    }
+
+    fun decryptPersonalScreenTime(uid: String, vaultKey: ByteArray?, entry: PersonalScreenTime): PersonalScreenTime {
+        val raw = entry.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return entry
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "screentime")))
+            val arr = json.optJSONArray("topApps") ?: JSONArray()
+            entry.copy(
+                date = json.optString("date", entry.date),
+                totalMinutes = json.optInt("totalMinutes", 0),
+                topApps = arr.toAppUsageList()
+            )
+        }.getOrDefault(entry)
+    }
+
+    fun encryptPublishedScreenTimeTotal(
+        circleId: String,
+        circleKey: ByteArray,
+        entry: PublishedScreenTimeTotal
+    ): String {
+        val json = JSONObject()
+            .put("date", entry.date)
+            .put("totalMinutes", entry.totalMinutes)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_st_total"))
+    }
+
+    fun decryptPublishedScreenTimeTotal(
+        circleId: String,
+        circleKey: ByteArray?,
+        entry: PublishedScreenTimeTotal
+    ): PublishedScreenTimeTotal {
+        val raw = entry.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return entry
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_st_total")))
+            entry.copy(
+                date = json.optString("date", entry.date),
+                totalMinutes = json.optInt("totalMinutes", 0)
+            )
+        }.getOrDefault(entry)
+    }
+
+    fun encryptPublishedScreenTimeApps(
+        circleId: String,
+        circleKey: ByteArray,
+        entry: PublishedScreenTimeApps
+    ): String {
+        val json = JSONObject()
+            .put("date", entry.date)
+            .put("topApps", appListToJson(entry.topApps))
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_st_apps"))
+    }
+
+    fun decryptPublishedScreenTimeApps(
+        circleId: String,
+        circleKey: ByteArray?,
+        entry: PublishedScreenTimeApps
+    ): PublishedScreenTimeApps {
+        val raw = entry.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return entry
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_st_apps")))
+            val arr = json.optJSONArray("topApps") ?: JSONArray()
+            entry.copy(
+                date = json.optString("date", entry.date),
+                topApps = arr.toAppUsageList()
+            )
+        }.getOrDefault(entry)
+    }
+
+    fun encryptDayCheer(circleId: String, circleKey: ByteArray, cheer: DayCheer): String {
+        val json = JSONObject()
+            .put("cheererName", cheer.cheererName)
+            .put("emoji", cheer.emoji)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "cheer"))
+    }
+
+    fun decryptDayCheer(circleId: String, circleKey: ByteArray?, cheer: DayCheer): DayCheer {
+        val raw = cheer.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return cheer
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "cheer")))
+            cheer.copy(
+                cheererName = json.optString("cheererName", cheer.cheererName),
+                emoji = json.optString("emoji", cheer.emoji)
+            )
+        }.getOrDefault(cheer)
+    }
+}

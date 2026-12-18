@@ -1,0 +1,1060 @@
+package com.example
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.credentials.CredentialManager
+import com.example.data.model.ScheduleShareMode
+import com.example.data.model.ShareMode
+import com.example.firebase.configureAppCheck
+import com.example.ui.ai.AiHabitCreatorScreen
+import com.example.ui.auth.SplashLoadingScreen
+import com.example.ui.auth.WelcomeScreen
+import com.example.ui.auth.launchGoogleSignIn
+import com.example.ui.circle.CircleScreen
+import com.example.ui.components.OfflineBanner
+import com.example.ui.components.SprintCanvas
+import com.example.ui.components.SprintDivider
+import com.example.ui.components.SprintSurface
+import com.example.ui.components.extractCircleMemberOptions
+import com.example.ui.goals.GoalsScreen
+import com.example.ui.onboarding.OnboardingScreen
+import com.example.ui.pdf.PdfImportReviewScreen
+import com.example.ui.plan.PlanScreen
+import com.example.ui.privacy.PrivacyCenterScreen
+import com.example.ui.screentime.ScreenTimeScreen
+import com.example.ui.settings.SettingsScreen
+import com.example.ui.sprint.SprintScreen
+import com.example.ui.theme.LocalSprintTokens
+import com.example.ui.theme.SprintCircleTheme
+import com.example.ui.today.TodayScreen
+import com.example.ui.viewmodel.AuthStage
+import com.example.ui.viewmodel.ExtendedFeaturesViewModel
+import com.example.ui.viewmodel.SprintCircleViewModel
+
+private enum class HomeTab(val label: String, val icon: ImageVector, val testTag: String) {
+    TODAY("Today", Icons.Rounded.CheckCircle, "nav_tab_today"),
+    PLAN("Plan", Icons.Rounded.Checklist, "nav_tab_plan"),
+    GOALS("Goals", Icons.Rounded.Flag, "nav_tab_goals"),
+    CIRCLES("Circles", Icons.Rounded.Groups, "nav_tab_circle"),
+    PROFILE("Profile", Icons.Rounded.Person, "nav_tab_profile")
+}
+
+private enum class SecondaryScreen {
+    SPRINT,
+    SCREEN_TIME,
+    PRIVACY_CENTER
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Initialize Firebase App Check first (before any Firebase.ai or Firestore calls)
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
+
+        setContent {
+            val viewModel: SprintCircleViewModel = viewModel()
+            val extViewModel: ExtendedFeaturesViewModel = viewModel()
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+            SprintCircleTheme(
+                themeMode = state.themeMode,
+                accentStyle = state.accentStyle
+            ) {
+                SprintCircleAppRoot(
+                    viewModel = viewModel,
+                    extViewModel = extViewModel
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SprintCircleAppRoot(
+    viewModel: SprintCircleViewModel,
+    extViewModel: ExtendedFeaturesViewModel
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val extState by extViewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var currentTab by rememberSaveable { mutableStateOf(HomeTab.TODAY) }
+    var activeSecondary by rememberSaveable { mutableStateOf<SecondaryScreen?>(null) }
+    var sprintInitialPeerUid by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAiCreatorDialog by rememberSaveable { mutableStateOf(false) }
+
+    val openSprintAnalytics: (String?) -> Unit = { peerUid ->
+        sprintInitialPeerUid = peerUid
+        activeSecondary = SecondaryScreen.SPRINT
+    }
+
+    val connectGoogleFromGuest: () -> Unit = {
+        launchGoogleSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onSuccess = { viewModel.clearAuthError() },
+            onCancelled = { msg -> viewModel.showMessage(msg) },
+            onError = { msg -> viewModel.showMessage(msg) }
+        )
+    }
+
+    // Keep ExtendedFeaturesViewModel synchronized with active user, guest flag, vault state, & circles
+    LaunchedEffect(
+        state.userProfile?.uid,
+        state.userProfile?.displayName,
+        state.circles,
+        state.membersByCircle,
+        state.activeCircle?.id,
+        state.vaultReady,
+        state.circleKeysVersion,
+        state.isGuest
+    ) {
+        extViewModel.syncContext(
+            uid = state.userProfile?.uid,
+            displayName = state.userProfile?.displayName.orEmpty(),
+            circles = state.circles,
+            membersByCircle = state.membersByCircle,
+            activeCircleId = state.activeCircle?.id,
+            vaultReady = state.vaultReady,
+            circleKeysVersion = state.circleKeysVersion,
+            isGuest = state.isGuest
+        )
+    }
+
+    // Re-check Usage Access permission and refresh today's screen time on resume
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                extViewModel.refreshUsageAccessStatus()
+                extViewModel.refreshScreenTimeFromDevice(silent = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Zero-permission system document picker for any tracker spreadsheet, document, PDF, or image
+    val pdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.parseTrackerDocument(
+                context = context,
+                uri = uri,
+                addToActiveSprint = state.activeSprint != null
+            )
+        }
+    }
+
+    val openPdfPicker: () -> Unit = {
+        pdfPickerLauncher.launch(arrayOf("*/*"))
+    }
+
+    // Show snackbar messages emitted from either ViewModel
+    LaunchedEffect(state.snackbarMessage) {
+        val msg = state.snackbarMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearMessage()
+        }
+    }
+    LaunchedEffect(extState.message) {
+        val msg = extState.message
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            extViewModel.clearMessage()
+        }
+    }
+
+    val circleMemberOptions = remember(state.userProfile?.uid, state.circles, state.membersByCircle) {
+        val uid = state.userProfile?.uid.orEmpty()
+        if (uid.isBlank()) emptyList() else extractCircleMemberOptions(uid, state.circles, state.membersByCircle)
+    }
+
+    // Full-screen Gemini import / habit creation review overlay
+    val pendingImport = state.pendingPdfImport
+    if (pendingImport != null) {
+        PdfImportReviewScreen(
+            draft = pendingImport,
+            busy = state.busyAction,
+            canAddToActiveSprint = state.activeSprint != null,
+            activeSprintTitle = state.activeSprint?.title.orEmpty(),
+            circleMemberOptions = circleMemberOptions,
+            onUpdateDraft = viewModel::updatePendingPdfImport,
+            onConfirmImport = {
+                viewModel.confirmPdfImport {
+                    if (state.userProfile?.onboardingCompleted != true) {
+                        viewModel.completeOnboarding()
+                    }
+                    activeSecondary = null
+                    currentTab = HomeTab.TODAY
+                }
+            },
+            onCancel = viewModel::dismissPdfImport
+        )
+        return
+    }
+
+    if (showAiCreatorDialog) {
+        AiHabitCreatorScreen(
+            hasActiveSprint = state.activeSprint != null,
+            activeSprintTitle = state.activeSprint?.title,
+            busy = state.pdfImporting || state.busyAction,
+            isOffline = state.isOffline,
+            onDismiss = { showAiCreatorDialog = false },
+            onGenerate = { textPrompt, audioBytes, addToActive ->
+                showAiCreatorDialog = false
+                viewModel.generateHabitsFromGemini(
+                    textPrompt = textPrompt,
+                    audioBytes = audioBytes,
+                    addToActiveSprint = addToActive
+                )
+            },
+            onPickFile = openPdfPicker
+        )
+        return
+    }
+
+    // Import / Gemini error dialog
+    state.pdfImportError?.let { errorMsg ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPdfImport,
+            title = { Text("Gemini couldn't finish") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(errorMsg)
+                    Text(
+                        text = "Tip: You can retry in Ask Gemini, pick another file, or add habits manually on the Today tab.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalSprintTokens.current.textSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        viewModel.dismissPdfImport()
+                        showAiCreatorDialog = true
+                    }) { Text("Ask Gemini") }
+                    TextButton(onClick = {
+                        viewModel.dismissPdfImport()
+                        openPdfPicker()
+                    }) { Text("Pick a file") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissPdfImport) { Text("Close") }
+            }
+        )
+    }
+
+    val pendingAppUpdate = state.availableAppUpdate
+    if (pendingAppUpdate != null && (!state.appUpdateDismissed || pendingAppUpdate.forceUpdate)) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!pendingAppUpdate.forceUpdate) {
+                    viewModel.dismissAppUpdateDialog()
+                }
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text("Update available (v${pendingAppUpdate.latestVersionName.ifBlank { pendingAppUpdate.latestVersionCode.toString() }})")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (pendingAppUpdate.releaseNotes.isNotBlank()) {
+                            pendingAppUpdate.releaseNotes
+                        } else {
+                            "A newer signed release of SprintCircle is ready to install."
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Your habits, encryption keys, and circles stay intact when updating over this app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pendingAppUpdate.apkUrl))
+                            context.startActivity(intent)
+                        }.onFailure {
+                            viewModel.showMessage("Couldn't open the download link on this device.")
+                        }
+                    },
+                    modifier = Modifier.testTag("app_update_download_button")
+                ) {
+                    Text("Download update")
+                }
+            },
+            dismissButton = {
+                if (!pendingAppUpdate.forceUpdate) {
+                    TextButton(
+                        onClick = viewModel::dismissAppUpdateDialog,
+                        modifier = Modifier.testTag("app_update_later_button")
+                    ) {
+                        Text("Later")
+                    }
+                }
+            }
+        )
+    }
+
+    when (state.authStage) {
+        AuthStage.CHECKING -> {
+            SplashLoadingScreen()
+        }
+
+        AuthStage.SIGNED_OUT -> {
+            WelcomeScreen(
+                isOffline = state.isOffline,
+                onSignedIn = { viewModel.clearAuthError() },
+                onContinueAsGuest = viewModel::continueAsGuest
+            )
+        }
+
+        AuthStage.SIGNED_IN -> {
+            val profile = state.userProfile
+            if (profile == null) {
+                SplashLoadingScreen("Loading your profile...")
+            } else if (state.needsVaultPassphraseRestore) {
+                VaultUnlockScreen(
+                    displayName = profile.displayName,
+                    hasRecoveryBackup = state.hasVaultRecoveryBackup,
+                    busy = state.busyAction,
+                    error = state.vaultError,
+                    onRestoreFromGoogle = { viewModel.restoreKeyFromGoogle(context) },
+                    onUnlockWithPassphrase = viewModel::restoreVaultWithPassphrase,
+                    onImportRecoveryKey = { viewModel.importRecoveryKey(it) },
+                    onStartFreshVault = viewModel::skipVaultRestoreAndStartFresh,
+                    onSignOut = { viewModel.signOut(context) }
+                )
+            } else if (!profile.onboardingCompleted) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    OnboardingScreen(
+                        userProfile = profile,
+                        hasCircle = state.circles.isNotEmpty(),
+                        busy = state.busyAction,
+                        pdfImporting = state.pdfImporting,
+                        isGuest = state.isGuest,
+                        onSaveProfile = { name, color -> viewModel.saveProfile(name, color) },
+                        onCreateCircle = { name, onDone ->
+                            viewModel.createCircle(name) { onDone() }
+                        },
+                        onJoinCircle = { code, onDone ->
+                            viewModel.joinCircleByCode(code) { onDone() }
+                        },
+                        onPickPdf = openPdfPicker,
+                        onOpenAiCreator = { showAiCreatorDialog = true },
+                        onFinishOnboarding = viewModel::completeOnboarding
+                    )
+                    if (state.pdfImporting) {
+                        AiParsingOverlay(label = state.aiParsingLabel)
+                    }
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+            } else {
+                val useNavRail = LocalConfiguration.current.screenWidthDp >= 700
+                val tokens = LocalSprintTokens.current
+                val activeViewersAllCircles = remember(extState.ownerGrantsByCircle, state.circles) {
+                    extState.activeViewersAcrossCircles(state.circles)
+                }
+
+                // Handle Android Back button cleanly when any Secondary Screen is open
+                BackHandler(enabled = activeSecondary != null) {
+                    activeSecondary = null
+                }
+
+                SprintCanvas {
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        bottomBar = {
+                            if (!useNavRail && activeSecondary == null) {
+                                Column {
+                                    SprintDivider()
+                                    NavigationBar(
+                                        containerColor = tokens.bgSecondary,
+                                        tonalElevation = 0.dp
+                                    ) {
+                                        HomeTab.entries.forEach { tab ->
+                                            val selected = currentTab == tab
+                                            NavigationBarItem(
+                                                selected = selected,
+                                                onClick = {
+                                                    if (!selected) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        currentTab = tab
+                                                    }
+                                                },
+                                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                                label = {
+                                                    Text(
+                                                        text = tab.label,
+                                                        maxLines = 1,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                    )
+                                                },
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = tokens.accent,
+                                                    selectedTextColor = tokens.accent,
+                                                    indicatorColor = tokens.accentSubtle,
+                                                    unselectedIconColor = tokens.textSecondary,
+                                                    unselectedTextColor = tokens.textSecondary
+                                                ),
+                                                modifier = Modifier.testTag(tab.testTag)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (useNavRail) {
+                                NavigationRail(containerColor = tokens.bgSecondary) {
+                                    HomeTab.entries.forEach { tab ->
+                                        val selected = activeSecondary == null && currentTab == tab
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                activeSecondary = null
+                                                currentTab = tab
+                                            },
+                                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                            label = { Text(tab.label) },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                selectedIconColor = tokens.accent,
+                                                selectedTextColor = tokens.accent,
+                                                indicatorColor = tokens.accentSubtle,
+                                                unselectedIconColor = tokens.textSecondary,
+                                                unselectedTextColor = tokens.textSecondary
+                                            ),
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                OfflineBanner(isOffline = state.isOffline)
+
+                                Box(modifier = Modifier.weight(1f)) {
+                                    val routeKey = activeSecondary?.name ?: currentTab.name
+                                    AnimatedContent(
+                                        targetState = routeKey,
+                                        transitionSpec = {
+                                            fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                                        },
+                                        label = "main_nav_transition"
+                                    ) { _ ->
+                                        when (activeSecondary) {
+                                            SecondaryScreen.SPRINT -> SprintScreen(
+                                                userProfile = profile,
+                                                personalSprints = state.personalSprints,
+                                                activeSprint = state.activeSprint,
+                                                myActiveHabits = state.activeHabits,
+                                                myDays = state.myDays,
+                                                myStats = state.mySprintStats,
+                                                circles = state.circles,
+                                                activeCircle = state.activeCircle,
+                                                activeCircleMembers = state.activeCircleMembers,
+                                                myMemberInActiveCircle = state.myMemberInActiveCircle,
+                                                peerBundles = state.activeCirclePeerBundles,
+                                                activeCircleDefaultSprint = state.activeCircleDefaultSprint,
+                                                cheersByOwnerDate = extState.cheersByOwnerDate,
+                                                initialPeerUid = sprintInitialPeerUid,
+                                                showBackButton = true,
+                                                onBack = { activeSecondary = null },
+                                                onObserveDayCheers = extViewModel::ensureObservingCheers,
+                                                onToggleCheer = extViewModel::toggleDayCheer,
+                                                onSelectSprint = viewModel::selectSprint,
+                                                onCreateSprint = viewModel::createNewPersonalSprint,
+                                                onDeleteSprint = viewModel::deletePersonalSprint,
+                                                onToggleMyHabitOnDate = viewModel::toggleHabitDone,
+                                                onSelectCircle = viewModel::selectCircle,
+                                                onImportPdfClick = openPdfPicker,
+                                                onOpenCircleTab = {
+                                                    activeSecondary = null
+                                                    currentTab = HomeTab.CIRCLES
+                                                }
+                                            )
+
+                                            SecondaryScreen.SCREEN_TIME -> ScreenTimeScreen(
+                                                myUid = profile.uid,
+                                                circles = state.circles,
+                                                activeCircle = state.activeCircle,
+                                                activeCircleMembers = state.activeCircleMembers,
+                                                hasUsageAccess = extState.hasUsageAccess,
+                                                refreshingUsage = extState.refreshingUsage,
+                                                personalScreenTimeByDate = extState.personalScreenTimeByDate,
+                                                activeViewersAllCircles = activeViewersAllCircles,
+                                                ownerGrantsInActiveCircle = state.activeCircle?.let { extState.ownerGrantsByCircle[it.id] }.orEmpty(),
+                                                viewerGrantsInActiveCircle = state.activeCircle?.let { extState.viewerGrantsByCircle[it.id] }.orEmpty(),
+                                                peerSnapshots = extState.peerScreenTimeInActiveCircle,
+                                                onBack = { activeSecondary = null },
+                                                onSelectCircle = viewModel::selectCircle,
+                                                onRefreshUsage = { extViewModel.refreshScreenTimeFromDevice(silent = false) },
+                                                onRequestScreenTime = extViewModel::requestScreenTime,
+                                                onUpdateGrant = extViewModel::updateScreenTimeGrant
+                                            )
+
+                                            SecondaryScreen.PRIVACY_CENTER -> PrivacyCenterScreen(
+                                                userProfile = profile,
+                                                activeHabits = state.activeHabits,
+                                                circles = state.circles,
+                                                membersByCircle = state.membersByCircle,
+                                                activeScreenTimeViewers = activeViewersAllCircles,
+                                                ownerScreenTimeGrantsByCircle = extState.ownerGrantsByCircle,
+                                                isGuest = state.isGuest,
+                                                hasVaultBackup = state.hasVaultRecoveryBackup,
+                                                hasGoogleKeyBackup = state.hasGoogleKeyBackup,
+                                                busyVaultAction = state.busyAction,
+                                                onBackupKeyToGoogle = { viewModel.backupKeyToGoogle(context) },
+                                                onConnectGoogleAccount = connectGoogleFromGuest,
+                                                onSaveVaultBackup = { viewModel.createVaultBackup(it) },
+                                                onExportRecoveryKey = { viewModel.exportRecoveryKey() },
+                                                onImportRecoveryKey = { viewModel.importRecoveryKey(it) },
+                                                onBack = { activeSecondary = null },
+                                                onSetHabitPrivacy = viewModel::setHabitPrivacy,
+                                                onUpdateCircleSharing = viewModel::updateCircleSharing,
+                                                onUpdateScreenTimeGrant = extViewModel::updateScreenTimeGrant
+                                            )
+
+                                            null -> when (currentTab) {
+                                                HomeTab.TODAY -> TodayScreen(
+                                                    userProfile = profile,
+                                                    activeSprint = state.activeSprint,
+                                                    selectedDate = state.selectedDate,
+                                                    activeHabits = state.activeHabits,
+                                                    myDays = state.myDays,
+                                                    stats = state.mySprintStats,
+                                                    circlesCount = state.circles.size,
+                                                    firstRunHintDismissed = state.firstRunHintDismissed,
+                                                    partnerHintName = state.lastImportedPartnerHint,
+                                                    onSelectDate = viewModel::selectDate,
+                                                    onToggleHabit = { habitId -> viewModel.toggleHabitDone(habitId) },
+                                                    onQuickAddHabit = viewModel::addHabit,
+                                                    onUpdateHabit = viewModel::updateHabit,
+                                                    onSetHabitPrivacy = viewModel::setHabitPrivacy,
+                                                    onArchiveHabit = { habitId -> viewModel.archiveHabit(habitId, true) },
+                                                    onDeleteHabit = viewModel::deleteHabit,
+                                                    onSaveReflection = { f, r, w -> viewModel.saveDayReflection(f, r, w) },
+                                                    onDismissFirstRunHint = viewModel::dismissFirstRunHint,
+                                                    onDismissPartnerHint = viewModel::dismissPartnerHint,
+                                                    onGoToCircleInvite = { currentTab = HomeTab.CIRCLES },
+                                                    onImportPdfClick = openPdfPicker,
+                                                    onOpenAiCreator = { showAiCreatorDialog = true },
+                                                    onOpenSprintAnalytics = { openSprintAnalytics(null) },
+                                                    onOpenScreenTime = { activeSecondary = SecondaryScreen.SCREEN_TIME },
+                                                    onOpenProfile = { currentTab = HomeTab.PROFILE },
+                                                    circleMemberOptions = circleMemberOptions
+                                                )
+
+                                                HomeTab.PLAN -> PlanScreen(
+                                                    userProfile = profile,
+                                                    circles = state.circles,
+                                                    activeCircle = state.activeCircle,
+                                                    membersByCircle = state.membersByCircle,
+                                                    personalTodos = extState.personalTodos,
+                                                    circleTodosByCircle = extState.circleTodosByCircle,
+                                                    personalSchedule = extState.personalSchedule,
+                                                    peerScheduleInActiveCircle = extState.peerScheduleInActiveCircle,
+                                                    onSelectCircle = viewModel::selectCircle,
+                                                    onAddPersonalTodo = extViewModel::addPersonalTodo,
+                                                    onTogglePersonalTodo = extViewModel::togglePersonalTodo,
+                                                    onDeletePersonalTodo = extViewModel::deletePersonalTodo,
+                                                    onAddCircleTodo = extViewModel::addCircleTodo,
+                                                    onToggleCircleTodo = extViewModel::toggleCircleTodo,
+                                                    onDeleteCircleTodo = extViewModel::deleteCircleTodo,
+                                                    onAddScheduleEvent = extViewModel::addScheduleEvent,
+                                                    onDeleteScheduleEvent = extViewModel::deleteScheduleEvent,
+                                                    onUpdateScheduleSharing = { cid, mode, audience, withUids ->
+                                                        val myMem = state.membersByCircle[cid]?.firstOrNull { it.memberUid() == profile.uid }
+                                                        extViewModel.updateExtendedSharing(
+                                                            circleId = cid,
+                                                            shareGoals = myMem?.goalsShareMode() ?: ShareMode.NONE,
+                                                            shareGoalsWith = myMem?.shareGoalsWith.orEmpty(),
+                                                            shareReviews = myMem?.reviewsShareMode() ?: ShareMode.NONE,
+                                                            shareReviewsWith = myMem?.shareReviewsWith.orEmpty(),
+                                                            shareSchedule = mode,
+                                                            shareScheduleAudience = audience,
+                                                            shareScheduleWith = withUids
+                                                        )
+                                                    }
+                                                )
+
+                                                HomeTab.GOALS -> GoalsScreen(
+                                                    userProfile = profile,
+                                                    circles = state.circles,
+                                                    activeCircle = state.activeCircle,
+                                                    activeCircleMembers = state.activeCircleMembers,
+                                                    personalGoals = extState.personalGoals,
+                                                    personalReviews = extState.personalReviews,
+                                                    peerGoalsInActiveCircle = extState.peerGoalsInActiveCircle,
+                                                    peerReviewsInActiveCircle = extState.peerReviewsInActiveCircle,
+                                                    onSelectCircle = viewModel::selectCircle,
+                                                    onAddGoal = extViewModel::addGoal,
+                                                    onUpdateGoalProgress = extViewModel::updateGoalProgress,
+                                                    onDeleteGoal = extViewModel::deleteGoal,
+                                                    onSavePeriodReview = extViewModel::savePeriodReview,
+                                                    onUpdateGoalsAndReviewsSharing = { cid, gm, gw, rm, rw ->
+                                                        val myMem = state.membersByCircle[cid]?.firstOrNull { it.memberUid() == profile.uid }
+                                                        extViewModel.updateExtendedSharing(
+                                                            circleId = cid,
+                                                            shareGoals = gm,
+                                                            shareGoalsWith = gw,
+                                                            shareReviews = rm,
+                                                            shareReviewsWith = rw,
+                                                            shareSchedule = myMem?.scheduleShareMode() ?: ScheduleShareMode.NONE,
+                                                            shareScheduleAudience = myMem?.scheduleAudienceMode() ?: ShareMode.NONE,
+                                                            shareScheduleWith = myMem?.shareScheduleWith.orEmpty()
+                                                        )
+                                                    }
+                                                )
+
+                                                HomeTab.CIRCLES -> CircleScreen(
+                                                    userProfile = profile,
+                                                    circles = state.circles,
+                                                    activeCircle = state.activeCircle,
+                                                    members = state.activeCircleMembers,
+                                                    membersByCircle = state.membersByCircle,
+                                                    peerSummariesByCircle = state.peerSummariesByCircle,
+                                                    activeCircleTodos = state.activeCircle?.let { extState.circleTodosByCircle[it.id] }.orEmpty(),
+                                                    myMember = state.myMemberInActiveCircle,
+                                                    myStats = state.mySprintStats,
+                                                    peerBundles = state.activeCirclePeerBundles,
+                                                    joinRequests = state.activeCircleJoinRequests,
+                                                    invites = state.activeCircleInvites,
+                                                    busy = state.busyAction,
+                                                    hasUsageAccess = extState.hasUsageAccess,
+                                                    refreshingUsage = extState.refreshingUsage,
+                                                    todayScreenTime = extState.todayScreenTime,
+                                                    activeViewersAllCircles = activeViewersAllCircles,
+                                                    ownerGrantsInActiveCircle = state.activeCircle?.let { extState.ownerGrantsByCircle[it.id] }.orEmpty(),
+                                                    viewerGrantsInActiveCircle = state.activeCircle?.let { extState.viewerGrantsByCircle[it.id] }.orEmpty(),
+                                                    peerScreenTimeSnapshots = extState.peerScreenTimeInActiveCircle,
+                                                    onRefreshUsage = { extViewModel.refreshScreenTimeFromDevice(silent = false) },
+                                                    onRequestScreenTime = extViewModel::requestScreenTime,
+                                                    onUpdateScreenTimeGrant = extViewModel::updateScreenTimeGrant,
+                                                    onToggleCircleTodo = extViewModel::toggleCircleTodo,
+                                                    onOpenMemberSprint = { peerUid -> openSprintAnalytics(peerUid) },
+                                                    onOpenScreenTime = { activeSecondary = SecondaryScreen.SCREEN_TIME },
+                                                    onOpenPrivacyCenter = { activeSecondary = SecondaryScreen.PRIVACY_CENTER },
+                                                    onSetLeaderboardOptIn = extViewModel::setLeaderboardOptIn,
+                                                    onSelectCircle = viewModel::selectCircle,
+                                                    onCreateCircle = { name -> viewModel.createCircle(name) },
+                                                    onJoinCircle = { code -> viewModel.joinCircleByCode(code) },
+                                                    onUpdateSharing = viewModel::updateCircleSharing,
+                                                    onCreateInvite = viewModel::createInvite,
+                                                    onRevokeInvite = viewModel::revokeInvite,
+                                                    onUpdateCircleSettings = viewModel::updateCircleSettings,
+                                                    onApproveJoinRequest = viewModel::approveJoinRequest,
+                                                    onDeclineJoinRequest = viewModel::declineJoinRequest,
+                                                    onPromoteToAdmin = viewModel::promoteToAdmin,
+                                                    onDemoteAdmin = viewModel::demoteAdmin,
+                                                    onTransferOwnership = viewModel::transferOwnership,
+                                                    onRemoveMember = viewModel::removeMember,
+                                                    onLeaveCircle = viewModel::leaveCircle,
+                                                    onDeleteCircle = viewModel::deleteCircleAsOwner,
+                                                    onShowMessage = viewModel::showMessage,
+                                                    activeCircleDefaultSprint = state.activeCircleDefaultSprint,
+                                                    onSaveCircleDefaultSprint = viewModel::saveCircleDefaultSprint,
+                                                    onClearCircleDefaultSprint = viewModel::clearCircleDefaultSprint,
+                                                    onApplyCircleDefaultSprint = { tpl ->
+                                                        viewModel.applyCircleDefaultSprint(tpl)
+                                                        currentTab = HomeTab.TODAY
+                                                    },
+                                                    isKeyExchangePending = state.activeCircle?.id?.let { it in state.missingKeyCircleIds } == true,
+                                                    latestReleaseUrl = state.latestReleaseUrl,
+                                                    isGuest = state.isGuest,
+                                                    onConnectGoogleAccount = connectGoogleFromGuest
+                                                )
+
+                                                HomeTab.PROFILE -> SettingsScreen(
+                                                    userProfile = profile,
+                                                    activeHabits = state.activeHabits,
+                                                    circles = state.circles,
+                                                    membersByCircle = state.membersByCircle,
+                                                    themeMode = state.themeMode,
+                                                    accentStyle = state.accentStyle,
+                                                    myStats = state.mySprintStats,
+                                                    hasUsageAccess = extState.hasUsageAccess,
+                                                    todayScreenTime = extState.todayScreenTime,
+                                                    reminderSettings = state.reminderSettings,
+                                                    activeScreenTimeViewers = activeViewersAllCircles,
+                                                    ownerScreenTimeGrantsByCircle = extState.ownerGrantsByCircle,
+                                                    busy = state.busyAction,
+                                                    showBackButton = false,
+                                                    onOpenSprintAnalytics = { openSprintAnalytics(null) },
+                                                    onOpenScreenTime = { activeSecondary = SecondaryScreen.SCREEN_TIME },
+                                                    onOpenPrivacyCenter = { activeSecondary = SecondaryScreen.PRIVACY_CENTER },
+                                                    onSaveProfile = { name, color -> viewModel.saveProfile(name, color) },
+                                                    onSetHabitPrivacy = viewModel::setHabitPrivacy,
+                                                    onUpdateCircleSharing = viewModel::updateCircleSharing,
+                                                    onUpdateScreenTimeGrant = extViewModel::updateScreenTimeGrant,
+                                                    onUpdateDailyReminder = viewModel::updateDailyReminder,
+                                                    onUpdatePeerCompletionAlerts = viewModel::updatePeerCompletionAlerts,
+                                                    onSetThemeMode = viewModel::setThemeMode,
+                                                    onSetAccentStyle = viewModel::setAccentStyle,
+                                                    onImportPdf = openPdfPicker,
+                                                    onOpenAiCreator = { showAiCreatorDialog = true },
+                                                    isGuest = state.isGuest,
+                                                    availableAppUpdate = state.availableAppUpdate,
+                                                    checkingAppUpdate = state.checkingAppUpdate,
+                                                    onCheckForUpdates = { viewModel.checkForAppUpdate(manual = true) },
+                                                    onConnectGoogleAccount = connectGoogleFromGuest,
+                                                    onExitGuestMode = viewModel::exitGuestMode,
+                                                    onSignOut = { viewModel.signOut(context) },
+                                                    onDeleteAccountAndData = { transfers ->
+                                                        viewModel.deleteAccountAndData(context, transfers)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Floating busy overlay when Gemini is reading a file or prompt
+                                    if (state.pdfImporting) {
+                                        AiParsingOverlay(label = state.aiParsingLabel)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiParsingOverlay(label: String) {
+    val tokens = LocalSprintTokens.current
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        SprintSurface(
+            cornerRadius = 20.dp,
+            modifier = Modifier.fillMaxWidth(0.82f)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircularProgressIndicator(color = tokens.accent)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.textPrimary,
+                    modifier = Modifier.padding(top = 14.dp)
+                )
+                Text(
+                    text = "Only this prompt or file goes to Gemini via Firebase AI Logic. You'll review every habit before saving.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultUnlockScreen(
+    displayName: String,
+    hasRecoveryBackup: Boolean,
+    busy: Boolean,
+    error: String?,
+    onRestoreFromGoogle: () -> Unit,
+    onUnlockWithPassphrase: (String) -> Unit,
+    onImportRecoveryKey: (String) -> Unit,
+    onStartFreshVault: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val tokens = LocalSprintTokens.current
+    var passphrase by remember { mutableStateOf("") }
+    var recoveryKey by remember { mutableStateOf("") }
+    var showManualCode by remember { mutableStateOf(false) }
+    var confirmFresh by remember { mutableStateOf(false) }
+
+    SprintCanvas {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            SprintSurface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = tokens.accent
+                        )
+                        Column {
+                            Text(
+                                text = "Restore Your Encrypted Backup",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.textPrimary
+                            )
+                            Text(
+                                text = if (displayName.isNotBlank()) "Signed in as $displayName" else "End-to-end encrypted",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tokens.textSecondary
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Your SprintCircle data is encrypted end-to-end. Restore automatically from your Google Password Manager or enter your Backup PIN.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary
+                    )
+
+                    if (!error.isNullOrBlank()) {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.danger
+                        )
+                    }
+
+                    Button(
+                        onClick = onRestoreFromGoogle,
+                        enabled = !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vault_unlock_google_pm_button")
+                    ) {
+                        Icon(Icons.Rounded.CloudDone, contentDescription = null)
+                        Spacer(Modifier.padding(horizontal = 4.dp))
+                        Text(if (busy) "Restoring…" else "Restore from Google")
+                    }
+
+                    if (hasRecoveryBackup) {
+                        OutlinedTextField(
+                            value = passphrase,
+                            onValueChange = { passphrase = it },
+                            label = { Text("Backup PIN or passphrase") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_unlock_passphrase_input")
+                        )
+                        OutlinedButton(
+                            onClick = { onUnlockWithPassphrase(passphrase) },
+                            enabled = !busy && passphrase.length >= 6,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_unlock_passphrase_button")
+                        ) {
+                            Text(if (busy) "Unlocking…" else "Unlock with Backup PIN / passphrase")
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { showManualCode = !showManualCode },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) {
+                        Text(
+                            text = if (showManualCode) "Hide manual backup code" else "Advanced: Paste manual backup code",
+                            color = tokens.textSecondary
+                        )
+                    }
+
+                    if (showManualCode) {
+                        OutlinedTextField(
+                            value = recoveryKey,
+                            onValueChange = { recoveryKey = it.trim() },
+                            label = { Text("Paste SCKEY1:... backup code") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_unlock_recovery_key_input")
+                        )
+                        OutlinedButton(
+                            onClick = { onImportRecoveryKey(recoveryKey) },
+                            enabled = !busy && recoveryKey.startsWith("SCKEY1:"),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_unlock_recovery_key_button")
+                        ) {
+                            Text("Restore with backup code")
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    SprintDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { confirmFresh = true },
+                            enabled = !busy
+                        ) {
+                            Text("Start fresh on this device", color = tokens.danger)
+                        }
+                        TextButton(
+                            onClick = onSignOut,
+                            enabled = !busy
+                        ) {
+                            Text("Sign out", color = tokens.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmFresh) {
+        AlertDialog(
+            onDismissRequest = { confirmFresh = false },
+            title = { Text("Start fresh on this device?") },
+            text = {
+                Text("Without your Google backup or Backup PIN, older encrypted records remain unreadable because SprintCircle never holds your key. Continue with a fresh encryption key on this device?")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmFresh = false
+                    onStartFreshVault()
+                }) { Text("Start fresh", color = tokens.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmFresh = false }) { Text("Cancel") }
+            }
+        )
+    }
+}

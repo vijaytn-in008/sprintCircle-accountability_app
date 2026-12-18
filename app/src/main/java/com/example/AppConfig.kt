@@ -1,0 +1,55 @@
+package com.example
+
+object AppConfig {
+    /**
+     * Optional GitHub Releases URL (e.g., https://github.com/<user>/<repo>/releases/latest)
+     * for first-time installs and fallback update checks. Leave blank until published.
+     */
+    const val GITHUB_RELEASES_URL = ""
+
+    fun isSafeHttpsUrl(url: String?): Boolean {
+        val trimmed = url?.trim().orEmpty()
+        return trimmed.startsWith("https://", ignoreCase = true) &&
+            trimmed.length in 12..1000 &&
+            !trimmed.any { it.isWhitespace() }
+    }
+
+    /**
+     * A day counts toward a member's active streak when completion rate >= 70%.
+     */
+    const val STREAK_THRESHOLD = 0.70
+
+    /** Client-enforced multi-circle caps (documented in SECURITY.md). */
+    const val MAX_CREATED_CIRCLES = 5
+    const val MAX_JOINED_CIRCLES = 10
+    const val MAX_CIRCLE_MEMBERS = 50
+
+    /** Debounce window before publishing sanitized habit/reflection updates to circles. */
+    const val PUBLISH_DEBOUNCE_MS = 1500L
+
+    /** 6-character invite codes avoiding look-alike characters (O, 0, I, 1). */
+    const val INVITE_CODE_LENGTH = 6
+    const val INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    const val INVITE_LOOKALIKE_CHARS = "0O1I"
+    const val DEFAULT_INVITE_MAX_USES = 10
+    const val MAX_INVITE_USES = 50
+    const val INVITE_EXPIRY_DAYS = 30L
+
+    fun sanitizeInviteCodeInput(raw: String): String =
+        raw.uppercase()
+            .filter { it.isLetterOrDigit() }
+            .take(INVITE_CODE_LENGTH)
+
+    fun findLookalikeChars(code: String): Set<Char> =
+        code.uppercase()
+            .filter { it in INVITE_LOOKALIKE_CHARS }
+            .toSet()
+
+    fun isValidInviteCodeFormat(code: String): Boolean =
+        code.length == INVITE_CODE_LENGTH && code.all { it in INVITE_CODE_ALPHABET }
+
+    /** Default sprint window when creating a first sprint without PDF import. */
+    const val DEFAULT_SPRINT_START = "2026-12-16"
+    const val DEFAULT_SPRINT_END = "2026-12-31"
+    const val DEFAULT_SPRINT_TITLE = "Dec 16 – Dec 31, 2026"
+}

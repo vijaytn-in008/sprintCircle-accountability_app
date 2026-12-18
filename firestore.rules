@@ -1,0 +1,1118 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$');
+    }
+
+    function isValidIsoDate(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidShareMode(mode) {
+      return mode == 'NONE' || mode == 'ALL' || mode == 'SELECTED';
+    }
+
+    function isValidScheduleMode(mode) {
+      return mode == 'NONE' || mode == 'BUSY_ONLY' || mode == 'FULL';
+    }
+
+    function isCircleMember(cid, uid) {
+      return exists(/databases/$(database)/documents/circles/$(cid)/members/$(uid));
+    }
+
+    function isCircleMemberAfter(cid, uid) {
+      return existsAfter(/databases/$(database)/documents/circles/$(cid)/members/$(uid));
+    }
+
+    function getMemberData(cid, uid) {
+      return get(/databases/$(database)/documents/circles/$(cid)/members/$(uid)).data;
+    }
+
+    function isCircleOwner(cid) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/circles/$(cid)) &&
+        get(/databases/$(database)/documents/circles/$(cid)).data.ownerUid == request.auth.uid;
+    }
+
+    function isCircleAdminOrOwner(cid) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/circles/$(cid)) &&
+        (
+          get(/databases/$(database)/documents/circles/$(cid)).data.ownerUid == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/circles/$(cid)).data.adminUids
+        );
+    }
+
+    // --- MUTUAL & SELECTIVE SHARING PREDICATES ---
+    function memberSharesProgressWith(memberData, targetUid) {
+      return memberData.shareProgress == 'ALL' ||
+        (memberData.shareProgress == 'SELECTED' && targetUid in memberData.shareProgressWith);
+    }
+
+    function memberSharesReflectionsWith(memberData, targetUid) {
+      return memberData.shareReflections == 'ALL' ||
+        (memberData.shareReflections == 'SELECTED' && targetUid in memberData.shareReflectionsWith);
+    }
+
+    function memberSharesGoalsWith(memberData, targetUid) {
+      return ('shareGoals' in memberData) && (
+        memberData.shareGoals == 'ALL' ||
+        (memberData.shareGoals == 'SELECTED' && ('shareGoalsWith' in memberData) && targetUid in memberData.shareGoalsWith)
+      );
+    }
+
+    function memberSharesReviewsWith(memberData, targetUid) {
+      return ('shareReviews' in memberData) && (
+        memberData.shareReviews == 'ALL' ||
+        (memberData.shareReviews == 'SELECTED' && ('shareReviewsWith' in memberData) && targetUid in memberData.shareReviewsWith)
+      );
+    }
+
+    function memberSharesScheduleWith(memberData, targetUid) {
+      return ('shareSchedule' in memberData) && memberData.shareSchedule != 'NONE' &&
+        ('shareScheduleAudience' in memberData) && (
+          memberData.shareScheduleAudience == 'ALL' ||
+          (memberData.shareScheduleAudience == 'SELECTED' && ('shareScheduleWith' in memberData) && targetUid in memberData.shareScheduleWith)
+        );
+    }
+
+    function canReadPublishedProgress(cid, ownerUid) {
+      return isSignedIn() && (
+        (request.auth.uid == ownerUid && isCircleMember(cid, ownerUid)) ||
+        (
+          isCircleMember(cid, request.auth.uid) &&
+          isCircleMember(cid, ownerUid) &&
+          memberSharesProgressWith(getMemberData(cid, ownerUid), request.auth.uid) &&
+          memberSharesProgressWith(getMemberData(cid, request.auth.uid), ownerUid)
+        )
+      );
+    }
+
+    function canReadPublishedReflections(cid, ownerUid) {
+      return isSignedIn() && (
+        (request.auth.uid == ownerUid && isCircleMember(cid, ownerUid)) ||
+        (
+          isCircleMember(cid, request.auth.uid) &&
+          isCircleMember(cid, ownerUid) &&
+          memberSharesReflectionsWith(getMemberData(cid, ownerUid), request.auth.uid) &&
+          memberSharesReflectionsWith(getMemberData(cid, request.auth.uid), ownerUid)
+        )
+      );
+    }
+
+    function canReadPublishedGoals(cid, ownerUid) {
+      return isSignedIn() && (
+        (request.auth.uid == ownerUid && isCircleMember(cid, ownerUid)) ||
+        (
+          isCircleMember(cid, request.auth.uid) &&
+          isCircleMember(cid, ownerUid) &&
+          memberSharesGoalsWith(getMemberData(cid, ownerUid), request.auth.uid) &&
+          memberSharesGoalsWith(getMemberData(cid, request.auth.uid), ownerUid)
+        )
+      );
+    }
+
+    function canReadPublishedReviews(cid, ownerUid) {
+      return isSignedIn() && (
+        (request.auth.uid == ownerUid && isCircleMember(cid, ownerUid)) ||
+        (
+          isCircleMember(cid, request.auth.uid) &&
+          isCircleMember(cid, ownerUid) &&
+          memberSharesReviewsWith(getMemberData(cid, ownerUid), request.auth.uid) &&
+          memberSharesReviewsWith(getMemberData(cid, request.auth.uid), ownerUid)
+        )
+      );
+    }
+
+    function canReadPublishedSchedule(cid, ownerUid) {
+      return isSignedIn() && (
+        (request.auth.uid == ownerUid && isCircleMember(cid, ownerUid)) ||
+        (
+          isCircleMember(cid, request.auth.uid) &&
+          isCircleMember(cid, ownerUid) &&
+          memberSharesScheduleWith(getMemberData(cid, ownerUid), request.auth.uid) &&
+          memberSharesScheduleWith(getMemberData(cid, request.auth.uid), ownerUid)
+        )
+      );
+    }
+
+    // Explicit per-person Screen Time Consent Grant checks (never mutual-automatic; requires owner ACCEPTED)
+    function screenTimeGrantPath(cid, ownerUid, viewerUid) {
+      return /databases/$(database)/documents/circles/$(cid)/screenTimeGrants/$(ownerUid + '__' + viewerUid);
+    }
+
+    function hasAcceptedScreenTimeGrant(cid, ownerUid, viewerUid) {
+      return isCircleMember(cid, ownerUid) &&
+        isCircleMember(cid, viewerUid) &&
+        exists(screenTimeGrantPath(cid, ownerUid, viewerUid)) &&
+        get(screenTimeGrantPath(cid, ownerUid, viewerUid)).data.status == 'ACCEPTED';
+    }
+
+    function canReadPublishedScreenTimeTotal(cid, ownerUid) {
+      return isSignedIn() && (
+        (request.auth.uid == ownerUid && isCircleMember(cid, ownerUid)) ||
+        hasAcceptedScreenTimeGrant(cid, ownerUid, request.auth.uid)
+      );
+    }
+
+    function canReadPublishedScreenTimeApps(cid, ownerUid) {
+      return isSignedIn() && (
+        (request.auth.uid == ownerUid && isCircleMember(cid, ownerUid)) ||
+        (
+          hasAcceptedScreenTimeGrant(cid, ownerUid, request.auth.uid) &&
+          get(screenTimeGrantPath(cid, ownerUid, request.auth.uid)).data.level == 'TOTAL_AND_APPS'
+        )
+      );
+    }
+
+    function isInviteValidForCircle(code, cid) {
+      return isValidInviteCode(code) &&
+        exists(/databases/$(database)/documents/invites/$(code)) &&
+        get(/databases/$(database)/documents/invites/$(code)).data.circleId == cid &&
+        get(/databases/$(database)/documents/invites/$(code)).data.revoked == false &&
+        get(/databases/$(database)/documents/invites/$(code)).data.expiresAt > request.time &&
+        get(/databases/$(database)/documents/invites/$(code)).data.uses < get(/databases/$(database)/documents/invites/$(code)).data.maxUses;
+    }
+
+    function isInviteConsumedInTx(code) {
+      return getAfter(/databases/$(database)/documents/invites/$(code)).data.uses ==
+        get(/databases/$(database)/documents/invites/$(code)).data.uses + 1;
+    }
+
+    function isValidOptionalEnc(data) {
+      return !('enc' in data) || (data.enc is string && data.enc.size() <= 32768);
+    }
+
+    function isValidVaultBackup(data) {
+      return data.keys().hasAll(['cipher', 'salt', 'iterations', 'kdf', 'updatedAt']) &&
+        data.keys().hasOnly(['cipher', 'salt', 'iterations', 'kdf', 'updatedAt']) &&
+        data.cipher is string && data.cipher.size() >= 1 && data.cipher.size() <= 4096 &&
+        data.salt is string && data.salt.size() >= 8 && data.salt.size() <= 128 &&
+        data.iterations is int && data.iterations >= 100000 && data.iterations <= 1000000 &&
+        data.kdf == 'PBKDF2_HMAC_SHA256' &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidKeyEnvelope(data, recipientUid) {
+      return data.keys().hasAll(['recipientUid', 'senderUid', 'senderPublicKey', 'encryptedCircleKey', 'version', 'updatedAt']) &&
+        data.keys().hasOnly(['recipientUid', 'senderUid', 'senderPublicKey', 'encryptedCircleKey', 'version', 'updatedAt']) &&
+        data.recipientUid == recipientUid &&
+        isValidId(data.senderUid) &&
+        data.senderPublicKey is string && data.senderPublicKey.size() >= 16 && data.senderPublicKey.size() <= 512 &&
+        data.encryptedCircleKey is string && data.encryptedCircleKey.size() >= 1 && data.encryptedCircleKey.size() <= 2048 &&
+        data.version is int && data.version == 1 &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['displayName', 'avatarColor', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['displayName', 'photoUrl', 'avatarColor', 'onboardingCompleted', 'e2eePublicKey', 'createdAt', 'updatedAt']) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 9 &&
+        data.onboardingCompleted is bool &&
+        (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        (!('e2eePublicKey' in data) || data.e2eePublicKey == null || (data.e2eePublicKey is string && data.e2eePublicKey.size() <= 512)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPersonalSprint(data) {
+      return data.keys().hasAll(['title', 'startDate', 'endDate', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'startDate', 'endDate', 'enc', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        isValidIsoDate(data.startDate) &&
+        isValidIsoDate(data.endDate) &&
+        data.endDate >= data.startDate &&
+        isValidOptionalEnc(data) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPersonalHabit(data) {
+      return data.keys().hasAll(['name', 'type', 'identity', 'target', 'order', 'archived', 'privacy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'type', 'identity', 'target', 'order', 'archived', 'privacy', 'sharedLocked', 'enc', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        (data.type == 'TO_PURSUE' || data.type == 'TO_QUIT') &&
+        data.identity is string && data.identity.size() <= 80 &&
+        data.target is string && data.target.size() <= 40 &&
+        data.order is int && data.order >= 0 && data.order <= 10000 &&
+        data.archived is bool &&
+        (data.privacy == 'SHARED' || data.privacy == 'MASKED' || data.privacy == 'PRIVATE') &&
+        (!('sharedLocked' in data) || (data.sharedLocked is bool && (!data.sharedLocked || data.privacy == 'SHARED'))) &&
+        isValidOptionalEnc(data) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCircleDefaultSprint(data) {
+      return data.keys().hasAll(['title', 'sprintType', 'durationDays', 'habits', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'sprintType', 'durationDays', 'habits', 'enc', 'updatedBy', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.sprintType is string && data.sprintType.size() >= 1 && data.sprintType.size() <= 40 &&
+        data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 90 &&
+        data.habits is list && data.habits.size() >= 1 && data.habits.size() <= 30 &&
+        isValidId(data.updatedBy) &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPersonalDay(data, dateId) {
+      return data.keys().hasAll(['date', 'doneHabitIds', 'win', 'updatedAt']) &&
+        data.keys().hasOnly(['date', 'doneHabitIds', 'freshness', 'dayRating', 'win', 'enc', 'updatedAt']) &&
+        isValidIsoDate(data.date) &&
+        data.date == dateId &&
+        data.doneHabitIds is list && data.doneHabitIds.size() <= 100 &&
+        (data.doneHabitIds.size() == 0 || data.doneHabitIds[0] is string) &&
+        (!('freshness' in data) || data.freshness == null || (data.freshness is int && data.freshness >= 1 && data.freshness <= 10)) &&
+        (!('dayRating' in data) || data.dayRating == null || (data.dayRating is int && data.dayRating >= 1 && data.dayRating <= 10)) &&
+        data.win is string && data.win.size() <= 300 &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPersonalTodo(data) {
+      return data.keys().hasAll(['title', 'done', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'dueDate', 'done', 'enc', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('dueDate' in data) || data.dueDate == null || data.dueDate == '' || isValidIsoDate(data.dueDate)) &&
+        data.done is bool &&
+        isValidOptionalEnc(data) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCircleTodo(data) {
+      return data.keys().hasAll(['title', 'createdBy', 'done', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'createdBy', 'assigneeUid', 'assigneeName', 'dueDate', 'done', 'enc', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        (!('assigneeUid' in data) || data.assigneeUid == null || data.assigneeUid == '' || isValidId(data.assigneeUid)) &&
+        (!('assigneeName' in data) || data.assigneeName == null || (data.assigneeName is string && data.assigneeName.size() <= 60)) &&
+        (!('dueDate' in data) || data.dueDate == null || data.dueDate == '' || isValidIsoDate(data.dueDate)) &&
+        data.done is bool &&
+        isValidOptionalEnc(data) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidScheduleEvent(data) {
+      return data.keys().hasAll(['title', 'date', 'startMinute', 'endMinute', 'notes', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'date', 'startMinute', 'endMinute', 'notes', 'enc', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isValidIsoDate(data.date) &&
+        data.startMinute is int && data.startMinute >= 0 && data.startMinute < 1440 &&
+        data.endMinute is int && data.endMinute > data.startMinute && data.endMinute <= 1440 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        isValidOptionalEnc(data) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublishedScheduleEvent(data, ownerUid) {
+      return data.keys().hasAll(['ownerUid', 'title', 'date', 'startMinute', 'endMinute', 'notes', 'busyOnly', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'title', 'date', 'startMinute', 'endMinute', 'notes', 'busyOnly', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isValidIsoDate(data.date) &&
+        data.startMinute is int && data.startMinute >= 0 && data.startMinute < 1440 &&
+        data.endMinute is int && data.endMinute > data.startMinute && data.endMinute <= 1440 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.busyOnly is bool &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidGoal(data) {
+      return data.keys().hasAll(['title', 'periodType', 'periodKey', 'progress', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'periodType', 'periodKey', 'progress', 'enc', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (data.periodType == 'WEEKLY' || data.periodType == 'MONTHLY') &&
+        data.periodKey is string && data.periodKey.size() >= 4 && data.periodKey.size() <= 20 &&
+        data.progress is int && data.progress >= 0 && data.progress <= 100 &&
+        isValidOptionalEnc(data) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublishedGoal(data, ownerUid) {
+      return data.keys().hasAll(['ownerUid', 'title', 'periodType', 'periodKey', 'progress', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'title', 'periodType', 'periodKey', 'progress', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (data.periodType == 'WEEKLY' || data.periodType == 'MONTHLY') &&
+        data.periodKey is string && data.periodKey.size() >= 4 && data.periodKey.size() <= 20 &&
+        data.progress is int && data.progress >= 0 && data.progress <= 100 &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPeriodReview(data) {
+      return data.keys().hasAll(['periodType', 'periodKey', 'wins', 'misses', 'nextFocus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['periodType', 'periodKey', 'wins', 'misses', 'nextFocus', 'enc', 'createdAt', 'updatedAt']) &&
+        (data.periodType == 'WEEKLY' || data.periodType == 'MONTHLY') &&
+        data.periodKey is string && data.periodKey.size() >= 4 && data.periodKey.size() <= 20 &&
+        data.wins is string && data.wins.size() <= 600 &&
+        data.misses is string && data.misses.size() <= 600 &&
+        data.nextFocus is string && data.nextFocus.size() <= 600 &&
+        isValidOptionalEnc(data) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublishedReview(data, ownerUid) {
+      return data.keys().hasAll(['ownerUid', 'periodType', 'periodKey', 'wins', 'misses', 'nextFocus', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'periodType', 'periodKey', 'wins', 'misses', 'nextFocus', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        (data.periodType == 'WEEKLY' || data.periodType == 'MONTHLY') &&
+        data.periodKey is string && data.periodKey.size() >= 4 && data.periodKey.size() <= 20 &&
+        data.wins is string && data.wins.size() <= 600 &&
+        data.misses is string && data.misses.size() <= 600 &&
+        data.nextFocus is string && data.nextFocus.size() <= 600 &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPersonalScreenTime(data, dateId) {
+      return data.keys().hasAll(['date', 'totalMinutes', 'topApps', 'updatedAt']) &&
+        data.keys().hasOnly(['date', 'totalMinutes', 'topApps', 'enc', 'updatedAt']) &&
+        isValidIsoDate(data.date) && data.date == dateId &&
+        data.totalMinutes is int && data.totalMinutes >= 0 && data.totalMinutes <= 1440 &&
+        data.topApps is list && data.topApps.size() <= 15 &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidScreenTimeGrant(data, grantId) {
+      return data.keys().hasAll(['ownerUid', 'viewerUid', 'requesterUid', 'ownerName', 'viewerName', 'status', 'level', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'viewerUid', 'requesterUid', 'ownerName', 'viewerName', 'status', 'level', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerUid) && isValidId(data.viewerUid) && isValidId(data.requesterUid) &&
+        data.ownerUid != data.viewerUid &&
+        grantId == data.ownerUid + '__' + data.viewerUid &&
+        data.ownerName is string && data.ownerName.size() <= 60 &&
+        data.viewerName is string && data.viewerName.size() <= 60 &&
+        (data.status == 'PENDING' || data.status == 'ACCEPTED' || data.status == 'DECLINED' || data.status == 'PAUSED' || data.status == 'REVOKED') &&
+        (data.level == 'TOTAL_ONLY' || data.level == 'TOTAL_AND_APPS') &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublishedScreenTimeTotal(data, ownerUid, dateId) {
+      return data.keys().hasAll(['ownerUid', 'date', 'totalMinutes', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'date', 'totalMinutes', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        isValidIsoDate(data.date) && data.date == dateId &&
+        data.totalMinutes is int && data.totalMinutes >= 0 && data.totalMinutes <= 1440 &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublishedScreenTimeApps(data, ownerUid, dateId) {
+      return data.keys().hasAll(['ownerUid', 'date', 'topApps', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'date', 'topApps', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        isValidIsoDate(data.date) && data.date == dateId &&
+        data.topApps is list && data.topApps.size() <= 15 &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCheer(data, ownerUid, dateId, cheererUid) {
+      return data.keys().hasAll(['ownerUid', 'date', 'cheererUid', 'cheererName', 'emoji', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'date', 'cheererUid', 'cheererName', 'emoji', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        data.date == dateId &&
+        data.cheererUid == cheererUid &&
+        data.cheererName is string && data.cheererName.size() >= 1 && data.cheererName.size() <= 60 &&
+        data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16 &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCircle(data) {
+      return data.keys().hasAll(['name', 'ownerUid', 'adminUids', 'memberUids', 'requireApproval', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'ownerUid', 'adminUids', 'memberUids', 'requireApproval', 'lastJoinCode', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        isValidId(data.ownerUid) &&
+        data.adminUids is list && data.adminUids.size() <= 20 &&
+        (data.adminUids.size() == 0 || data.adminUids[0] is string) &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+        data.memberUids[0] is string &&
+        data.ownerUid in data.memberUids &&
+        data.requireApproval is bool &&
+        (!('lastJoinCode' in data) || data.lastJoinCode == null || isValidInviteCode(data.lastJoinCode)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCircleMember(data, memberUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'avatarColor', 'role', 'sharingConfigured',
+          'shareProgress', 'shareProgressWith', 'shareReflections', 'shareReflectionsWith',
+          'joinedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'photoUrl', 'avatarColor', 'role', 'sharingConfigured',
+          'shareProgress', 'shareProgressWith', 'shareReflections', 'shareReflectionsWith',
+          'shareGoals', 'shareGoalsWith', 'shareReviews', 'shareReviewsWith',
+          'shareSchedule', 'shareScheduleAudience', 'shareScheduleWith', 'leaderboardOptIn',
+          'e2eePublicKey', 'joinedAt', 'updatedAt'
+        ]) &&
+        data.uid == memberUid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 9 &&
+        (data.role == 'OWNER' || data.role == 'ADMIN' || data.role == 'MEMBER') &&
+        data.sharingConfigured is bool &&
+        isValidShareMode(data.shareProgress) &&
+        data.shareProgressWith is list && data.shareProgressWith.size() <= 50 &&
+        (data.shareProgressWith.size() == 0 || data.shareProgressWith[0] is string) &&
+        isValidShareMode(data.shareReflections) &&
+        data.shareReflectionsWith is list && data.shareReflectionsWith.size() <= 50 &&
+        (data.shareReflectionsWith.size() == 0 || data.shareReflectionsWith[0] is string) &&
+        (!('shareGoals' in data) || isValidShareMode(data.shareGoals)) &&
+        (!('shareGoalsWith' in data) || (data.shareGoalsWith is list && data.shareGoalsWith.size() <= 50)) &&
+        (!('shareReviews' in data) || isValidShareMode(data.shareReviews)) &&
+        (!('shareReviewsWith' in data) || (data.shareReviewsWith is list && data.shareReviewsWith.size() <= 50)) &&
+        (!('shareSchedule' in data) || isValidScheduleMode(data.shareSchedule)) &&
+        (!('shareScheduleAudience' in data) || isValidShareMode(data.shareScheduleAudience)) &&
+        (!('shareScheduleWith' in data) || (data.shareScheduleWith is list && data.shareScheduleWith.size() <= 50)) &&
+        (!('leaderboardOptIn' in data) || data.leaderboardOptIn is bool) &&
+        (!('e2eePublicKey' in data) || data.e2eePublicKey == null || (data.e2eePublicKey is string && data.e2eePublicKey.size() <= 512)) &&
+        data.joinedAt is timestamp && data.joinedAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidJoinRequest(data, reqUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'avatarColor', 'inviteCode', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'avatarColor', 'inviteCode', 'createdAt']) &&
+        data.uid == reqUid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 9 &&
+        isValidInviteCode(data.inviteCode) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['circleId', 'circleName', 'createdBy', 'expiresAt', 'maxUses', 'uses', 'revoked', 'createdAt']) &&
+        data.keys().hasOnly(['circleId', 'circleName', 'createdBy', 'expiresAt', 'maxUses', 'uses', 'revoked', 'createdAt']) &&
+        isValidId(data.circleId) &&
+        data.circleName is string && data.circleName.size() >= 1 && data.circleName.size() <= 60 &&
+        isValidId(data.createdBy) &&
+        data.expiresAt is timestamp &&
+        data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 50 &&
+        data.uses is int && data.uses >= 0 && data.uses <= data.maxUses &&
+        data.revoked is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPublishedSummary(data, ownerUid) {
+      return data.keys().hasAll([
+          'ownerUid', 'sprintId', 'sprintTitle', 'startDate', 'endDate', 'habits',
+          'overallRatePercent', 'totalDone', 'totalPossible', 'activeHabitsCount',
+          'currentStreak', 'todayPercent', 'todayDate', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'sprintId', 'sprintTitle', 'startDate', 'endDate', 'habits',
+          'overallRatePercent', 'weekAveragePercent', 'totalDone', 'totalPossible',
+          'activeHabitsCount', 'currentStreak', 'todayPercent', 'todayDate', 'enc', 'updatedAt'
+        ]) &&
+        data.ownerUid == ownerUid &&
+        isValidId(data.sprintId) &&
+        data.sprintTitle is string && data.sprintTitle.size() >= 1 && data.sprintTitle.size() <= 80 &&
+        isValidIsoDate(data.startDate) &&
+        isValidIsoDate(data.endDate) &&
+        data.endDate >= data.startDate &&
+        data.habits is list && data.habits.size() <= 100 &&
+        data.overallRatePercent is int && data.overallRatePercent >= 0 && data.overallRatePercent <= 100 &&
+        (!('weekAveragePercent' in data) || (data.weekAveragePercent is int && data.weekAveragePercent >= 0 && data.weekAveragePercent <= 100)) &&
+        data.totalDone is int && data.totalDone >= 0 &&
+        data.totalPossible is int && data.totalPossible >= 0 &&
+        data.activeHabitsCount is int && data.activeHabitsCount >= 0 && data.activeHabitsCount <= 100 &&
+        data.currentStreak is int && data.currentStreak >= 0 &&
+        data.todayPercent is int && data.todayPercent >= 0 && data.todayPercent <= 100 &&
+        isValidIsoDate(data.todayDate) &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublishedDay(data, ownerUid, dateId) {
+      return data.keys().hasAll(['ownerUid', 'date', 'doneHabitIds', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'date', 'doneHabitIds', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        isValidIsoDate(data.date) &&
+        data.date == dateId &&
+        data.doneHabitIds is list && data.doneHabitIds.size() <= 100 &&
+        (data.doneHabitIds.size() == 0 || data.doneHabitIds[0] is string) &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublishedReflection(data, ownerUid, dateId) {
+      return data.keys().hasAll(['ownerUid', 'date', 'win', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'date', 'freshness', 'dayRating', 'win', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        isValidIsoDate(data.date) &&
+        data.date == dateId &&
+        (!('freshness' in data) || data.freshness == null || (data.freshness is int && data.freshness >= 1 && data.freshness <= 10)) &&
+        (!('dayRating' in data) || data.dayRating == null || (data.dayRating is int && data.dayRating >= 1 && data.dayRating <= 10)) &&
+        data.win is string && data.win.size() <= 300 &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // =========================================================================
+    // 1. PRIVATE USER AREA: users/{uid} (Owner ONLY — never readable by others)
+    // =========================================================================
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+
+      allow create: if isSignedIn() && isValidId(uid) && request.auth.uid == uid &&
+        isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() && isValidId(uid) && request.auth.uid == uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'avatarColor', 'onboardingCompleted', 'e2eePublicKey', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+
+      // Encrypted recovery vault backup (wrapped client-side with user's recovery passphrase)
+      match /vault/{docId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create, update: if isSignedIn() && isValidId(uid) && docId == 'backup' &&
+          request.auth.uid == uid && isValidVaultBackup(incoming());
+        allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      }
+
+      // Personal Sprints, Habits & Days
+      match /sprints/{sid} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isSignedIn() && isValidId(uid) && isValidId(sid) && request.auth.uid == uid && isValidPersonalSprint(incoming());
+        allow update: if isSignedIn() && isValidId(uid) && isValidId(sid) && request.auth.uid == uid &&
+          isValidPersonalSprint(incoming()) && incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'startDate', 'endDate', 'enc', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(sid) && request.auth.uid == uid;
+
+        match /habits/{hid} {
+          allow get, list: if isSignedIn() && isValidId(uid) && isValidId(sid) && request.auth.uid == uid;
+          allow create: if isSignedIn() && isValidId(uid) && isValidId(sid) && isValidId(hid) && request.auth.uid == uid && isValidPersonalHabit(incoming());
+          allow update: if isSignedIn() && isValidId(uid) && isValidId(sid) && isValidId(hid) && request.auth.uid == uid &&
+            isValidPersonalHabit(incoming()) && incoming().createdAt == existing().createdAt &&
+            (!existing().get('sharedLocked', false) || (incoming().get('sharedLocked', false) == true && incoming().privacy == 'SHARED')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'identity', 'target', 'order', 'archived', 'privacy', 'enc', 'updatedAt']);
+          allow delete: if isSignedIn() && isValidId(uid) && isValidId(sid) && isValidId(hid) && request.auth.uid == uid;
+        }
+
+        match /days/{dateId} {
+          allow get, list: if isSignedIn() && isValidId(uid) && isValidId(sid) && request.auth.uid == uid;
+          allow create: if isSignedIn() && isValidId(uid) && isValidId(sid) && isValidIsoDate(dateId) && request.auth.uid == uid && isValidPersonalDay(incoming(), dateId);
+          allow update: if isSignedIn() && isValidId(uid) && isValidId(sid) && isValidIsoDate(dateId) && request.auth.uid == uid &&
+            isValidPersonalDay(incoming(), dateId) && incoming().date == existing().date &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['doneHabitIds', 'freshness', 'dayRating', 'win', 'enc', 'updatedAt']);
+          allow delete: if isSignedIn() && isValidId(uid) && isValidId(sid) && isValidIsoDate(dateId) && request.auth.uid == uid;
+        }
+      }
+
+      // Personal Private To-dos (Prompt 2)
+      match /todos/{todoId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isSignedIn() && isValidId(uid) && isValidId(todoId) && request.auth.uid == uid && isValidPersonalTodo(incoming());
+        allow update: if isSignedIn() && isValidId(uid) && isValidId(todoId) && request.auth.uid == uid &&
+          isValidPersonalTodo(incoming()) && incoming().createdAt == existing().createdAt;
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(todoId) && request.auth.uid == uid;
+      }
+
+      // Personal Private Schedule Events (Prompt 2)
+      match /scheduleEvents/{eventId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isSignedIn() && isValidId(uid) && isValidId(eventId) && request.auth.uid == uid && isValidScheduleEvent(incoming());
+        allow update: if isSignedIn() && isValidId(uid) && isValidId(eventId) && request.auth.uid == uid &&
+          isValidScheduleEvent(incoming()) && incoming().createdAt == existing().createdAt;
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(eventId) && request.auth.uid == uid;
+      }
+
+      // Personal Weekly & Monthly Goals (Prompt 2)
+      match /goals/{goalId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isSignedIn() && isValidId(uid) && isValidId(goalId) && request.auth.uid == uid && isValidGoal(incoming());
+        allow update: if isSignedIn() && isValidId(uid) && isValidId(goalId) && request.auth.uid == uid &&
+          isValidGoal(incoming()) && incoming().createdAt == existing().createdAt;
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(goalId) && request.auth.uid == uid;
+      }
+
+      // Personal End-of-Period Reviews (Prompt 2)
+      match /reviews/{reviewId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isSignedIn() && isValidId(uid) && isValidId(reviewId) && request.auth.uid == uid && isValidPeriodReview(incoming());
+        allow update: if isSignedIn() && isValidId(uid) && isValidId(reviewId) && request.auth.uid == uid &&
+          isValidPeriodReview(incoming()) && incoming().createdAt == existing().createdAt;
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(reviewId) && request.auth.uid == uid;
+      }
+
+      // Personal Screen Time (Prompt 3 — strictly private source of truth)
+      match /screenTime/{dateId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create, update: if isSignedIn() && isValidId(uid) && isValidIsoDate(dateId) && request.auth.uid == uid &&
+          isValidPersonalScreenTime(incoming(), dateId);
+        allow delete: if isSignedIn() && isValidId(uid) && isValidIsoDate(dateId) && request.auth.uid == uid;
+      }
+
+      // Legacy placeholder path kept denied (grants live under circles/{cid}/screenTimeGrants/{ownerUid}__{viewerUid})
+      match /screenTimeGrants/{grantId} {
+        allow read, write: if false;
+      }
+    }
+
+    // =========================================================================
+    // 2. INVITES: invites/{code} (Direct get ONLY; never listable)
+    // =========================================================================
+    match /invites/{code} {
+      allow get: if isSignedIn() && isValidInviteCode(code);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidInviteCode(code) &&
+        isValidInvite(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().uses == 0 &&
+        incoming().revoked == false &&
+        incoming().expiresAt > request.time &&
+        isCircleAdminOrOwner(incoming().circleId);
+
+      allow update: if isSignedIn() &&
+        isValidInviteCode(code) &&
+        isValidInvite(incoming()) &&
+        incoming().circleId == existing().circleId &&
+        incoming().circleName == existing().circleName &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().expiresAt == existing().expiresAt &&
+        incoming().maxUses == existing().maxUses &&
+        (
+          (
+            isCircleAdminOrOwner(existing().circleId) &&
+            incoming().revoked == true &&
+            incoming().uses == existing().uses &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['revoked'])
+          ) ||
+          (
+            existing().revoked == false &&
+            existing().expiresAt > request.time &&
+            existing().uses < existing().maxUses &&
+            incoming().uses == existing().uses + 1 &&
+            incoming().revoked == existing().revoked &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['uses'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidInviteCode(code) && isCircleAdminOrOwner(existing().circleId);
+    }
+
+    // =========================================================================
+    // 3. CIRCLES: circles/{cid} + members + todos + screenTimeGrants + published
+    // =========================================================================
+    match /circles/{cid} {
+      allow get: if isSignedIn() && isValidId(cid) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+        isValidId(cid) &&
+        isValidCircle(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().adminUids.size() == 0 &&
+        incoming().memberUids.size() == 1 &&
+        incoming().memberUids[0] == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(cid) &&
+        isValidCircle(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          (
+            request.auth.uid == existing().ownerUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ownerUid', 'adminUids', 'memberUids', 'requireApproval', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid in existing().adminUids &&
+            incoming().ownerUid == existing().ownerUid &&
+            existing().ownerUid in incoming().memberUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          ) ||
+          (
+            existing().requireApproval == false &&
+            !(request.auth.uid in existing().memberUids) &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().adminUids == existing().adminUids &&
+            incoming().requireApproval == existing().requireApproval &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'lastJoinCode', 'updatedAt']) &&
+            isInviteValidForCircle(incoming().lastJoinCode, cid) &&
+            isInviteConsumedInTx(incoming().lastJoinCode) &&
+            isCircleMemberAfter(cid, request.auth.uid)
+          ) ||
+          (
+            request.auth.uid in existing().memberUids &&
+            request.auth.uid != existing().ownerUid &&
+            !(request.auth.uid in incoming().memberUids) &&
+            existing().memberUids.hasAll(incoming().memberUids) &&
+            incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+            incoming().ownerUid == existing().ownerUid &&
+            !(request.auth.uid in incoming().adminUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'adminUids', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(cid) && request.auth.uid == existing().ownerUid;
+
+      // --- 3A. MEMBERS SUBCOLLECTION ---
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(cid) && isValidId(memberUid) && isCircleMember(cid, request.auth.uid);
+        allow list: if isSignedIn() && isValidId(cid) && isCircleMember(cid, request.auth.uid);
+
+        allow create: if isSignedIn() && isValidId(cid) && isValidId(memberUid) &&
+          isValidCircleMember(incoming(), memberUid) &&
+          (
+            (
+              request.auth.uid == memberUid &&
+              incoming().role == 'OWNER' &&
+              existsAfter(/databases/$(database)/documents/circles/$(cid)) &&
+              getAfter(/databases/$(database)/documents/circles/$(cid)).data.ownerUid == request.auth.uid
+            ) ||
+            (
+              request.auth.uid == memberUid &&
+              incoming().role == 'MEMBER' &&
+              exists(/databases/$(database)/documents/circles/$(cid)) &&
+              get(/databases/$(database)/documents/circles/$(cid)).data.requireApproval == false &&
+              request.auth.uid in getAfter(/databases/$(database)/documents/circles/$(cid)).data.memberUids
+            ) ||
+            (
+              isCircleAdminOrOwner(cid) &&
+              incoming().role == 'MEMBER' &&
+              exists(/databases/$(database)/documents/circles/$(cid)/joinRequests/$(memberUid)) &&
+              memberUid in getAfter(/databases/$(database)/documents/circles/$(cid)).data.memberUids
+            )
+          );
+
+        allow update: if isSignedIn() && isValidId(cid) && isValidId(memberUid) &&
+          isValidCircleMember(incoming(), memberUid) &&
+          incoming().uid == existing().uid &&
+          incoming().joinedAt == existing().joinedAt &&
+          (
+            (
+              request.auth.uid == memberUid &&
+              isCircleMember(cid, request.auth.uid) &&
+              incoming().role == existing().role &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'photoUrl', 'avatarColor', 'sharingConfigured',
+                'shareProgress', 'shareProgressWith', 'shareReflections', 'shareReflectionsWith',
+                'shareGoals', 'shareGoalsWith', 'shareReviews', 'shareReviewsWith',
+                'shareSchedule', 'shareScheduleAudience', 'shareScheduleWith', 'leaderboardOptIn',
+                'e2eePublicKey', 'updatedAt'
+              ])
+            ) ||
+            (
+              isCircleOwner(cid) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isSignedIn() && isValidId(cid) && isValidId(memberUid) &&
+          (
+            request.auth.uid == memberUid ||
+            isCircleOwner(cid) ||
+            (isCircleAdminOrOwner(cid) && existing().role == 'MEMBER')
+          );
+      }
+
+      // --- 3B. JOIN REQUESTS SUBCOLLECTION ---
+      match /joinRequests/{reqUid} {
+        allow get: if isSignedIn() && isValidId(cid) && isValidId(reqUid) &&
+          (request.auth.uid == reqUid || isCircleAdminOrOwner(cid));
+        allow list: if isSignedIn() && isValidId(cid) && isCircleAdminOrOwner(cid);
+
+        allow create: if isSignedIn() && isValidId(cid) && isValidId(reqUid) &&
+          request.auth.uid == reqUid &&
+          isValidJoinRequest(incoming(), reqUid) &&
+          !isCircleMember(cid, request.auth.uid) &&
+          isInviteValidForCircle(incoming().inviteCode, cid);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(cid) && isValidId(reqUid) &&
+          (request.auth.uid == reqUid || isCircleAdminOrOwner(cid));
+      }
+
+      // --- 3B-2. CIRCLE INVITE INDEX (Admin/Owner-only) ---
+      match /invites/{code} {
+        allow get, list: if isSignedIn() && isValidId(cid) && isCircleAdminOrOwner(cid);
+        allow create: if isSignedIn() && isValidId(cid) && isValidInviteCode(code) &&
+          isCircleAdminOrOwner(cid) && isValidInvite(incoming()) &&
+          incoming().circleId == cid && incoming().createdBy == request.auth.uid &&
+          incoming().uses == 0 && incoming().revoked == false && incoming().expiresAt > request.time;
+        allow update: if isSignedIn() && isValidId(cid) && isValidInviteCode(code) &&
+          isCircleAdminOrOwner(cid) && isValidInvite(incoming()) &&
+          incoming().circleId == existing().circleId && incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'uses']);
+        allow delete: if isSignedIn() && isValidId(cid) && isValidInviteCode(code) && isCircleAdminOrOwner(cid);
+      }
+
+      // --- 3B-2b. CIRCLE DEFAULT SPRINT TEMPLATE (Admin/Owner write; Circle members read) ---
+      match /settings/{docId} {
+        allow get, list: if isSignedIn() && isValidId(cid) && isCircleMember(cid, request.auth.uid);
+        allow create, update: if isSignedIn() && isValidId(cid) && docId == 'defaultSprint' &&
+          isCircleAdminOrOwner(cid) && isValidCircleDefaultSprint(incoming()) &&
+          incoming().updatedBy == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(cid) && docId == 'defaultSprint' &&
+          isCircleAdminOrOwner(cid);
+      }
+
+      // --- 3B-2c. ZERO-KNOWLEDGE CIRCLE KEY ENVELOPES (ECDH-wrapped per recipient) ---
+      match /keyEnvelopes/{recipientUid} {
+        allow get, list: if isSignedIn() && isValidId(cid) && isCircleMember(cid, request.auth.uid);
+
+        allow create, update: if isSignedIn() && isValidId(cid) && isValidId(recipientUid) &&
+          isCircleMember(cid, request.auth.uid) &&
+          isCircleMember(cid, recipientUid) &&
+          isValidKeyEnvelope(incoming(), recipientUid) &&
+          incoming().senderUid == request.auth.uid;
+
+        allow delete: if isSignedIn() && isValidId(cid) && isValidId(recipientUid) &&
+          (
+            request.auth.uid == recipientUid ||
+            request.auth.uid == existing().senderUid ||
+            isCircleAdminOrOwner(cid)
+          );
+      }
+
+      // --- 3B-3. SHARED CIRCLE TO-DOS (Prompt 2: any member of this circle can read & tick) ---
+      match /todos/{todoId} {
+        allow get, list: if isSignedIn() && isValidId(cid) && isCircleMember(cid, request.auth.uid);
+
+        allow create: if isSignedIn() && isValidId(cid) && isValidId(todoId) &&
+          isCircleMember(cid, request.auth.uid) &&
+          isValidCircleTodo(incoming()) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().updatedBy == request.auth.uid;
+
+        allow update: if isSignedIn() && isValidId(cid) && isValidId(todoId) &&
+          isCircleMember(cid, request.auth.uid) &&
+          isValidCircleTodo(incoming()) &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          (
+            // Any circle member can tick or untick a shared to-do (updating encrypted payload too)
+            incoming().diff(existing()).affectedKeys().hasOnly(['done', 'enc', 'updatedBy', 'updatedAt']) ||
+            // Creator or Admin/Owner can edit title, assignee, dueDate, and done
+            (request.auth.uid == existing().createdBy || isCircleAdminOrOwner(cid))
+          );
+
+        allow delete: if isSignedIn() && isValidId(cid) && isValidId(todoId) &&
+          isCircleMember(cid, request.auth.uid) &&
+          (request.auth.uid == existing().createdBy || isCircleAdminOrOwner(cid));
+      }
+
+      // --- 3B-4. EXPLICIT SCREEN TIME CONSENT GRANTS (Prompt 3) ---
+      match /screenTimeGrants/{grantId} {
+        allow get: if isSignedIn() && isValidId(cid) &&
+          isCircleMember(cid, request.auth.uid) &&
+          (request.auth.uid == existing().ownerUid || request.auth.uid == existing().viewerUid);
+
+        allow list: if isSignedIn() && isValidId(cid) &&
+          isCircleMember(cid, request.auth.uid) &&
+          (resource.data.ownerUid == request.auth.uid || resource.data.viewerUid == request.auth.uid);
+
+        // Request valid ONLY between two members of the same circle
+        allow create: if isSignedIn() && isValidId(cid) &&
+          isValidScreenTimeGrant(incoming(), grantId) &&
+          isCircleMember(cid, incoming().ownerUid) &&
+          isCircleMember(cid, incoming().viewerUid) &&
+          (
+            // Viewer requests access to owner's screen time (must start PENDING)
+            (
+              request.auth.uid == incoming().viewerUid &&
+              request.auth.uid == incoming().requesterUid &&
+              incoming().status == 'PENDING'
+            ) ||
+            // Owner proactively grants own screen time (e.g. "Share mine too")
+            (
+              request.auth.uid == incoming().ownerUid &&
+              request.auth.uid == incoming().requesterUid &&
+              incoming().status == 'ACCEPTED'
+            )
+          );
+
+        allow update: if isSignedIn() && isValidId(cid) &&
+          isValidScreenTimeGrant(incoming(), grantId) &&
+          isCircleMember(cid, existing().ownerUid) &&
+          isCircleMember(cid, existing().viewerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().viewerUid == existing().viewerUid &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // ONLY the data owner can accept, decline, pause, revoke, or change detail level
+            (
+              request.auth.uid == existing().ownerUid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'level', 'ownerName', 'viewerName', 'updatedAt'])
+            ) ||
+            // Viewer may re-send a PENDING request only if previously DECLINED or REVOKED
+            (
+              request.auth.uid == existing().viewerUid &&
+              (existing().status == 'DECLINED' || existing().status == 'REVOKED') &&
+              incoming().status == 'PENDING' &&
+              incoming().level == existing().level &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'requesterUid', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isSignedIn() && isValidId(cid) &&
+          (
+            request.auth.uid == existing().ownerUid ||
+            (request.auth.uid == existing().viewerUid && existing().status == 'PENDING') ||
+            isCircleOwner(cid)
+          );
+      }
+
+      // --- 3C. PUBLISHED PROJECTIONS (STRICT MUTUAL SHARING & EXPLICIT SCREEN TIME CONSENT) ---
+      match /published/{ownerUid} {
+        allow get: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedProgress(cid, ownerUid);
+        allow list: if false;
+
+        allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) &&
+          request.auth.uid == ownerUid &&
+          isCircleMember(cid, ownerUid) &&
+          isValidPublishedSummary(incoming(), ownerUid);
+
+        allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) &&
+          (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+
+        // Published Progress Days + Cheers (Prompt 4)
+        match /days/{dateId} {
+          allow get, list: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedProgress(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            isValidPublishedDay(incoming(), ownerUid, dateId);
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+
+          // Emoji cheers on days the cheerer is allowed to see
+          match /cheers/{cheererUid} {
+            allow get, list: if isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+              canReadPublishedProgress(cid, ownerUid);
+
+            allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) &&
+              isValidIsoDate(dateId) && isValidId(cheererUid) &&
+              request.auth.uid == cheererUid &&
+              cheererUid != ownerUid &&
+              canReadPublishedProgress(cid, ownerUid) &&
+              isValidCheer(incoming(), ownerUid, dateId, cheererUid);
+
+            allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) &&
+              isValidIsoDate(dateId) && isValidId(cheererUid) &&
+              (request.auth.uid == cheererUid || request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+          }
+        }
+
+        // Published Reflections
+        match /reflections/{dateId} {
+          allow get, list: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedReflections(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            isValidPublishedReflection(incoming(), ownerUid, dateId);
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+        }
+
+        // Published Goals (Prompt 2 — mutual sharing on shareGoals)
+        match /goals/{goalId} {
+          allow get, list: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedGoals(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidId(goalId) &&
+            request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            isValidPublishedGoal(incoming(), ownerUid);
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidId(goalId) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+        }
+
+        // Published End-of-Period Reviews (Prompt 2 — mutual sharing on shareReviews)
+        match /reviews/{reviewId} {
+          allow get, list: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedReviews(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidId(reviewId) &&
+            request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            isValidPublishedReview(incoming(), ownerUid);
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidId(reviewId) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+        }
+
+        // Published Schedule Events (Prompt 2 — mutual sharing on shareSchedule; sanitized Busy/Full)
+        match /schedule/{eventId} {
+          allow get, list: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedSchedule(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidId(eventId) &&
+            request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            isValidPublishedScheduleEvent(incoming(), ownerUid);
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidId(eventId) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+        }
+
+        // Published Screen Time Totals (Prompt 3 — requires ACCEPTED grant from ownerUid)
+        match /screenTime/{dateId} {
+          allow get, list: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedScreenTimeTotal(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            isValidPublishedScreenTimeTotal(incoming(), ownerUid, dateId);
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+        }
+
+        // Published Screen Time Top Apps (Prompt 3 — requires ACCEPTED grant with level == TOTAL_AND_APPS)
+        match /screenTimeApps/{dateId} {
+          allow get, list: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedScreenTimeApps(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            isValidPublishedScreenTimeApps(incoming(), ownerUid, dateId);
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+        }
+      }
+    }
+
+    // =========================================================================
+    // 4. READ-ONLY APP UPDATE CONFIG: appConfig/androidUpdate
+    // =========================================================================
+    match /appConfig/{docId} {
+      allow get: if isSignedIn() && docId == 'androidUpdate';
+      allow list, create, update, delete: if false;
+    }
+  }
+}

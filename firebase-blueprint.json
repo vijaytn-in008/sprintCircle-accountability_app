@@ -1,0 +1,339 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-only private profile and account settings.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "description": "Editable display name (1-60 chars)." },
+        "photoUrl": { "type": "string", "description": "Optional Google photo URL." },
+        "avatarColor": { "type": "string", "description": "Hex avatar badge color." },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether initial onboarding finished." },
+        "e2eePublicKey": { "type": "string", "description": "Base64 X.509 P-256 ECDH public key for circle key exchange." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["displayName", "avatarColor", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "VaultBackup": {
+      "title": "VaultBackup",
+      "description": "Passphrase-wrapped (PBKDF2-HMAC-SHA256 + AES-256-GCM) backup of personal vaultKey and ECDH key pair.",
+      "type": "object",
+      "properties": {
+        "cipher": { "type": "string" },
+        "salt": { "type": "string" },
+        "iterations": { "type": "integer" },
+        "kdf": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cipher", "salt", "iterations", "kdf", "updatedAt"]
+    },
+    "CircleKeyEnvelope": {
+      "title": "CircleKeyEnvelope",
+      "description": "ECDH-sealed circle AES-256-GCM key addressed to a specific circle member.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderPublicKey": { "type": "string" },
+        "encryptedCircleKey": { "type": "string" },
+        "version": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "senderUid", "senderPublicKey", "encryptedCircleKey", "version", "updatedAt"]
+    },
+    "PersonalSprint": {
+      "title": "PersonalSprint",
+      "description": "User-owned sprint period stored privately under users/{uid}/sprints/{sid}.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "startDate": { "type": "string", "description": "YYYY-MM-DD" },
+        "endDate": { "type": "string", "description": "YYYY-MM-DD" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "startDate", "endDate", "createdAt", "updatedAt"]
+    },
+    "PersonalHabit": {
+      "title": "PersonalHabit",
+      "description": "User-owned habit with per-habit privacy (SHARED, MASKED, PRIVATE).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["TO_PURSUE", "TO_QUIT"] },
+        "identity": { "type": "string" },
+        "target": { "type": "string" },
+        "order": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "privacy": { "type": "string", "enum": ["SHARED", "MASKED", "PRIVATE"] },
+        "sharedLocked": { "type": "boolean", "description": "True when seeded from a circle default sprint so privacy stays SHARED." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "type", "identity", "target", "order", "archived", "privacy", "createdAt", "updatedAt"]
+    },
+    "PersonalDayLog": {
+      "title": "PersonalDayLog",
+      "description": "Single private daily log per user per date under users/{uid}/sprints/{sid}/days/{yyyy-MM-dd}.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "description": "YYYY-MM-DD" },
+        "doneHabitIds": { "type": "array" },
+        "freshness": { "type": "integer" },
+        "dayRating": { "type": "integer" },
+        "win": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "doneHabitIds", "win", "updatedAt"]
+    },
+    "Circle": {
+      "title": "Circle",
+      "description": "Accountability circle window; memberUids enables scoped list queries while roles and sharing live in members/{uid}.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "adminUids": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "requireApproval": { "type": "boolean" },
+        "lastJoinCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerUid", "adminUids", "memberUids", "requireApproval", "createdAt", "updatedAt"]
+    },
+    "CircleMember": {
+      "title": "CircleMember",
+      "description": "Member profile, role, and mutual selective sharing preferences for a circle.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "avatarColor": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "ADMIN", "MEMBER"] },
+        "sharingConfigured": { "type": "boolean" },
+        "shareProgress": { "type": "string", "enum": ["NONE", "ALL", "SELECTED"] },
+        "shareProgressWith": { "type": "array" },
+        "shareReflections": { "type": "string", "enum": ["NONE", "ALL", "SELECTED"] },
+        "shareReflectionsWith": { "type": "array" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "avatarColor",
+        "role",
+        "sharingConfigured",
+        "shareProgress",
+        "shareProgressWith",
+        "shareReflections",
+        "shareReflectionsWith",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Pending membership request when circle.requireApproval is true.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "avatarColor": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "avatarColor", "inviteCode", "createdAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Single-use or bounded multi-use 6-char invite code (7-day expiry, revocable).",
+      "type": "object",
+      "properties": {
+        "circleId": { "type": "string" },
+        "circleName": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "maxUses": { "type": "integer" },
+        "uses": { "type": "integer" },
+        "revoked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["circleId", "circleName", "createdBy", "expiresAt", "maxUses", "uses", "revoked", "createdAt"]
+    },
+    "PublishedProgressSummary": {
+      "title": "PublishedProgressSummary",
+      "description": "Sanitized sprint summary and habit list published by ownerUid to a circle (PRIVATE habits omitted, MASKED habit names replaced with 'Private habit').",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "sprintId": { "type": "string" },
+        "sprintTitle": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "habits": { "type": "array" },
+        "overallRatePercent": { "type": "integer" },
+        "totalDone": { "type": "integer" },
+        "totalPossible": { "type": "integer" },
+        "activeHabitsCount": { "type": "integer" },
+        "currentStreak": { "type": "integer" },
+        "todayPercent": { "type": "integer" },
+        "todayDate": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "sprintId",
+        "sprintTitle",
+        "startDate",
+        "endDate",
+        "habits",
+        "overallRatePercent",
+        "totalDone",
+        "totalPossible",
+        "activeHabitsCount",
+        "currentStreak",
+        "todayPercent",
+        "todayDate",
+        "updatedAt"
+      ]
+    },
+    "PublishedProgressDay": {
+      "title": "PublishedProgressDay",
+      "description": "Sanitized daily check-ins (only SHARED and MASKED habit IDs).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "date": { "type": "string" },
+        "doneHabitIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "date", "doneHabitIds", "updatedAt"]
+    },
+    "PublishedReflectionDay": {
+      "title": "PublishedReflectionDay",
+      "description": "Published daily reflections (freshness, dayRating, win) governed by mutual reflection sharing rules.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "date": { "type": "string" },
+        "freshness": { "type": "integer" },
+        "dayRating": { "type": "integer" },
+        "win": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "date", "win", "updatedAt"]
+    },
+    "ReservedScreenTimeGrant": {
+      "title": "ReservedScreenTimeGrant",
+      "description": "Reserved for future opt-in screen time sharing grants (denied in v1).",
+      "type": "object",
+      "properties": {
+        "granteeUid": { "type": "string" },
+        "status": { "type": "string" }
+      }
+    },
+    "CircleDefaultSprint": {
+      "title": "CircleDefaultSprint",
+      "description": "Admin/Owner-configured default sprint template for a circle whose starter habits stay SHARED.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "sprintType": { "type": "string" },
+        "durationDays": { "type": "integer" },
+        "habits": { "type": "array" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "sprintType", "durationDays", "habits", "updatedBy", "updatedAt"]
+    },
+    "AppUpdateConfig": {
+      "title": "AppUpdateConfig",
+      "description": "Read-only latest Android APK release metadata published in Firebase Console for in-app update checks.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": { "type": "integer" },
+        "latestVersionName": { "type": "string" },
+        "apkUrl": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "forceUpdate": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["latestVersionCode", "latestVersionName", "apkUrl"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and settings."
+    },
+    "/users/{uid}/sprints/{sid}": {
+      "schema": { "$ref": "#/entities/PersonalSprint" },
+      "description": "Private user-owned sprints."
+    },
+    "/users/{uid}/sprints/{sid}/habits/{hid}": {
+      "schema": { "$ref": "#/entities/PersonalHabit" },
+      "description": "Private user-owned habits with per-habit privacy."
+    },
+    "/users/{uid}/sprints/{sid}/days/{date}": {
+      "schema": { "$ref": "#/entities/PersonalDayLog" },
+      "description": "Private single daily log per user per date."
+    },
+    "/users/{uid}/screenTimeGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/ReservedScreenTimeGrant" },
+      "description": "Reserved for future mutual opt-in screen time sharing."
+    },
+    "/users/{uid}/vault/backup": {
+      "schema": { "$ref": "#/entities/VaultBackup" },
+      "description": "Owner-only passphrase-wrapped E2EE recovery vault backup."
+    },
+    "/circles/{cid}": {
+      "schema": { "$ref": "#/entities/Circle" },
+      "description": "Circle settings and membership index."
+    },
+    "/circles/{cid}/members/{uid}": {
+      "schema": { "$ref": "#/entities/CircleMember" },
+      "description": "Member role and mutual selective sharing settings."
+    },
+    "/circles/{cid}/keyEnvelopes/{recipientUid}": {
+      "schema": { "$ref": "#/entities/CircleKeyEnvelope" },
+      "description": "ECDH-sealed per-member circle encryption key envelopes."
+    },
+    "/circles/{cid}/joinRequests/{uid}": {
+      "schema": { "$ref": "#/entities/JoinRequest" },
+      "description": "Pending join requests when approval is enabled."
+    },
+    "/circles/{cid}/settings/defaultSprint": {
+      "schema": { "$ref": "#/entities/CircleDefaultSprint" },
+      "description": "Admin-defined default sprint type and shared-only starter habits."
+    },
+    "/circles/{cid}/published/{ownerUid}": {
+      "schema": { "$ref": "#/entities/PublishedProgressSummary" },
+      "description": "Published progress summary & sanitized habit list."
+    },
+    "/circles/{cid}/published/{ownerUid}/days/{date}": {
+      "schema": { "$ref": "#/entities/PublishedProgressDay" },
+      "description": "Published daily progress ticks."
+    },
+    "/circles/{cid}/published/{ownerUid}/reflections/{date}": {
+      "schema": { "$ref": "#/entities/PublishedReflectionDay" },
+      "description": "Published daily reflections."
+    },
+    "/circles/{cid}/published/{ownerUid}/screenTime/{date}": {
+      "schema": { "$ref": "#/entities/ReservedScreenTimeGrant" },
+      "description": "Reserved for future opt-in shared screen time."
+    },
+    "/invites/{code}": {
+      "schema": { "$ref": "#/entities/Invite" },
+      "description": "Direct-get-only 6-char invite codes."
+    },
+    "/appConfig/androidUpdate": {
+      "schema": { "$ref": "#/entities/AppUpdateConfig" },
+      "description": "Read-only app update manifest for self-hosted GitHub Release APK updates."
+    }
+  }
+}
