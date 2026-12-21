@@ -6,7 +6,11 @@ import com.example.R
 import com.example.data.model.AppUsageEntry
 import com.example.data.model.CircleTodo
 import com.example.data.model.DayCheer
+import com.example.data.model.GoalMilestone
 import com.example.data.model.GoalPeriodType
+import com.example.data.model.PartnerInteraction
+import com.example.data.model.PartnerInteractionKind
+import com.example.data.model.PartnerInteractionStatus
 import com.example.data.model.PeriodReview
 import com.example.data.model.PersonalGoal
 import com.example.data.model.PersonalScreenTime
@@ -16,6 +20,7 @@ import com.example.data.model.PublishedReview
 import com.example.data.model.PublishedScheduleEvent
 import com.example.data.model.PublishedScreenTimeApps
 import com.example.data.model.PublishedScreenTimeTotal
+import com.example.data.model.PublishedTodo
 import com.example.data.model.ScheduleEvent
 import com.example.data.model.ScheduleShareMode
 import com.example.data.model.ScreenTimeGrant
@@ -75,7 +80,14 @@ class ExtendedFeaturesRepository(context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun addPersonalTodo(uid: String, title: String, dueDate: String?) {
+    suspend fun addPersonalTodo(
+        uid: String,
+        title: String,
+        dueDate: String?,
+        visibleToCircle: Boolean = false,
+        category: String = "",
+        linkedGoalId: String = ""
+    ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
         val ref = db.collection("users").document(uid).collection("todos").document()
@@ -83,7 +95,10 @@ class ExtendedFeaturesRepository(context: Context) {
             id = ref.id,
             title = title.trim().take(140),
             dueDate = dueDate?.trim()?.ifBlank { null },
-            done = false
+            done = false,
+            visibleToCircle = visibleToCircle,
+            category = category.trim().take(40),
+            linkedGoalId = linkedGoalId.trim()
         )
         val enc = EncryptedPayloadCodec.encryptPersonalTodo(uid, vk, model)
         val payload = mapOf<String, Any>(
@@ -123,6 +138,129 @@ class ExtendedFeaturesRepository(context: Context) {
         }
     }
 
+    suspend fun updatePersonalTodo(
+        uid: String,
+        todoId: String,
+        title: String,
+        dueDate: String?,
+        visibleToCircle: Boolean,
+        category: String = "",
+        linkedGoalId: String = ""
+    ) {
+        val vk = vaultManager.getVaultKey(uid)
+            ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
+        val ref = db.collection("users").document(uid).collection("todos").document(todoId)
+        try {
+            val snap = ref.get().await()
+            val existing = snap.toObject(PersonalTodo::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.let { EncryptedPayloadCodec.decryptPersonalTodo(uid, vk, it) }
+                ?: PersonalTodo(id = todoId)
+            val updated = existing.copy(
+                title = title.trim().take(140),
+                dueDate = dueDate?.trim()?.ifBlank { null },
+                visibleToCircle = visibleToCircle,
+                category = category.trim().take(40),
+                linkedGoalId = linkedGoalId.trim()
+            )
+            val enc = EncryptedPayloadCodec.encryptPersonalTodo(uid, vk, updated)
+            ref.update(
+                mapOf(
+                    "enc" to enc,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "users/$uid/todos/$todoId")
+        }
+    }
+
+    suspend fun setPersonalTodoVisibleToCircle(uid: String, todoId: String, visible: Boolean) {
+        val vk = vaultManager.getVaultKey(uid)
+            ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
+        val ref = db.collection("users").document(uid).collection("todos").document(todoId)
+        try {
+            val snap = ref.get().await()
+            val existing = snap.toObject(PersonalTodo::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.let { EncryptedPayloadCodec.decryptPersonalTodo(uid, vk, it) }
+                ?: PersonalTodo(id = todoId)
+            val updated = existing.copy(visibleToCircle = visible)
+            val enc = EncryptedPayloadCodec.encryptPersonalTodo(uid, vk, updated)
+            ref.update(
+                mapOf(
+                    "enc" to enc,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "users/$uid/todos/$todoId")
+        }
+    }
+
+    suspend fun publishTodosToCircle(circleId: String, ownerUid: String, todos: List<PersonalTodo>) {
+        val cKey = vaultManager.getCircleKey(ownerUid, circleId) ?: return
+        val col = db.collection("circles").document(circleId)
+            .collection("published").document(ownerUid).collection("todos")
+        val existingIds = runCatching { col.get().await().documents.map { it.id }.toSet() }.getOrDefault(emptySet())
+        val sharedTodos = todos.filter { it.visibleToCircle }
+        val activeIds = sharedTodos.map { it.id }.toSet()
+        val batch = db.batch()
+        (existingIds - activeIds).forEach { batch.delete(col.document(it)) }
+        sharedTodos.forEach { t ->
+            val model = PublishedTodo(
+                id = t.id,
+                ownerUid = ownerUid,
+                title = t.title.take(140),
+                dueDate = t.dueDate,
+                done = t.done,
+                category = t.category
+            )
+            val enc = EncryptedPayloadCodec.encryptPublishedTodo(circleId, cKey, model)
+            val payload = mutableMapOf<String, Any>(
+                "ownerUid" to ownerUid,
+                "title" to "•",
+                "done" to false,
+                "enc" to enc,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            batch.set(col.document(t.id), payload)
+        }
+        runCatching { batch.commit().await() }
+            .onFailure { Log.w(TAG, "publishTodosToCircle($circleId) failed: ${it.message}") }
+    }
+
+    suspend fun deletePublishedTodosFromCircle(circleId: String, ownerUid: String) {
+        val col = db.collection("circles").document(circleId)
+            .collection("published").document(ownerUid).collection("todos")
+        runCatching {
+            val docs = col.get().await().documents
+            if (docs.isNotEmpty()) {
+                val batch = db.batch()
+                docs.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+        }
+    }
+
+    fun observePeerPublishedTodos(circleId: String, peerUid: String): Flow<List<PublishedTodo>> = callbackFlow {
+        val reg = db.collection("circles").document(circleId)
+            .collection("published").document(peerUid).collection("todos")
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val uid = auth.currentUser?.uid.orEmpty()
+                val cKey = if (uid.isNotBlank()) vaultManager.getCircleKey(uid, circleId) else null
+                val list = snap?.documents?.mapNotNull {
+                    it.toObject(PublishedTodo::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }?.map { EncryptedPayloadCodec.decryptPublishedTodo(circleId, cKey, it) }
+                    ?.sortedWith(compareBy<PublishedTodo> { it.done }.thenBy { it.dueDate ?: "9999-12-31" })
+                    .orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
     suspend fun deletePersonalTodo(uid: String, todoId: String) {
         try {
             db.collection("users").document(uid).collection("todos").document(todoId).delete().await()
@@ -155,7 +293,8 @@ class ExtendedFeaturesRepository(context: Context) {
         title: String,
         assigneeUid: String?,
         assigneeName: String?,
-        dueDate: String?
+        dueDate: String?,
+        category: String = ""
     ) {
         val cKey = vaultManager.getCircleKey(createdByUid, circleId)
             ?: throw IllegalStateException("Syncing circle encryption key — please try again in a moment.")
@@ -168,7 +307,8 @@ class ExtendedFeaturesRepository(context: Context) {
             assigneeName = assigneeName?.trim()?.take(60)?.ifBlank { null },
             dueDate = dueDate?.trim()?.ifBlank { null },
             done = false,
-            updatedBy = createdByUid
+            updatedBy = createdByUid,
+            category = category.trim().take(40)
         )
         val enc = EncryptedPayloadCodec.encryptCircleTodo(circleId, cKey, model)
         val payload = mapOf<String, Any>(
@@ -184,6 +324,45 @@ class ExtendedFeaturesRepository(context: Context) {
             ref.set(payload).await()
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "circles/$circleId/todos/${ref.id}")
+        }
+    }
+
+    suspend fun updateCircleTodo(
+        circleId: String,
+        todoId: String,
+        uid: String,
+        title: String,
+        assigneeUid: String?,
+        assigneeName: String?,
+        dueDate: String?,
+        category: String = ""
+    ) {
+        val cKey = vaultManager.getCircleKey(uid, circleId)
+            ?: throw IllegalStateException("Syncing circle encryption key — please try again in a moment.")
+        val ref = db.collection("circles").document(circleId).collection("todos").document(todoId)
+        try {
+            val snap = ref.get().await()
+            val existing = snap.toObject(CircleTodo::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.let { EncryptedPayloadCodec.decryptCircleTodo(circleId, cKey, it) }
+                ?: CircleTodo(id = todoId, createdBy = uid)
+            val updated = existing.copy(
+                title = title.trim().take(140),
+                assigneeUid = assigneeUid?.ifBlank { null },
+                assigneeName = assigneeName?.trim()?.take(60)?.ifBlank { null },
+                dueDate = dueDate?.trim()?.ifBlank { null },
+                category = category.trim().take(40),
+                updatedBy = uid
+            )
+            val enc = EncryptedPayloadCodec.encryptCircleTodo(circleId, cKey, updated)
+            ref.update(
+                mapOf(
+                    "updatedBy" to uid,
+                    "enc" to enc,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "circles/$circleId/todos/$todoId")
         }
     }
 
@@ -247,7 +426,10 @@ class ExtendedFeaturesRepository(context: Context) {
         date: String,
         startMinute: Int,
         endMinute: Int,
-        notes: String
+        notes: String,
+        category: String = "",
+        linkedTodoId: String = "",
+        linkedGoalId: String = ""
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -260,7 +442,10 @@ class ExtendedFeaturesRepository(context: Context) {
             date = date,
             startMinute = safeStart,
             endMinute = safeEnd,
-            notes = notes.trim().take(300)
+            notes = notes.trim().take(300),
+            category = category.trim().take(40),
+            linkedTodoId = linkedTodoId.trim(),
+            linkedGoalId = linkedGoalId.trim()
         )
         val enc = EncryptedPayloadCodec.encryptScheduleEvent(uid, vk, model)
         val payload = mapOf(
@@ -277,6 +462,47 @@ class ExtendedFeaturesRepository(context: Context) {
             ref.set(payload).await()
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "users/$uid/scheduleEvents/${ref.id}")
+        }
+    }
+
+    suspend fun updateScheduleEvent(
+        uid: String,
+        eventId: String,
+        title: String,
+        date: String,
+        startMinute: Int,
+        endMinute: Int,
+        notes: String,
+        category: String = "",
+        linkedTodoId: String = "",
+        linkedGoalId: String = ""
+    ) {
+        val vk = vaultManager.getVaultKey(uid)
+            ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
+        val ref = db.collection("users").document(uid).collection("scheduleEvents").document(eventId)
+        val safeStart = startMinute.coerceIn(0, 1425)
+        val safeEnd = endMinute.coerceIn(safeStart + 15, 1440)
+        try {
+            val model = ScheduleEvent(
+                id = eventId,
+                title = title.trim().take(120),
+                date = date,
+                startMinute = safeStart,
+                endMinute = safeEnd,
+                notes = notes.trim().take(300),
+                category = category.trim().take(40),
+                linkedTodoId = linkedTodoId.trim(),
+                linkedGoalId = linkedGoalId.trim()
+            )
+            val enc = EncryptedPayloadCodec.encryptScheduleEvent(uid, vk, model)
+            ref.update(
+                mapOf(
+                    "enc" to enc,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "users/$uid/scheduleEvents/$eventId")
         }
     }
 
@@ -313,7 +539,8 @@ class ExtendedFeaturesRepository(context: Context) {
                 startMinute = ev.startMinute,
                 endMinute = ev.endMinute,
                 notes = if (busyOnly) "" else ev.notes.take(300),
-                busyOnly = busyOnly
+                busyOnly = busyOnly,
+                category = if (busyOnly) "" else ev.category
             )
             val enc = EncryptedPayloadCodec.encryptPublishedScheduleEvent(circleId, cKey, model)
             batch.set(
@@ -389,7 +616,18 @@ class ExtendedFeaturesRepository(context: Context) {
         awaitClose { reg.remove() }
     }
 
-    suspend fun addGoal(uid: String, title: String, periodType: GoalPeriodType, periodKey: String) {
+    suspend fun addGoal(
+        uid: String,
+        title: String,
+        periodType: GoalPeriodType,
+        periodKey: String,
+        description: String = "",
+        dueDate: String? = null,
+        reminderDaysBefore: Int = 3,
+        actionStep: String = "",
+        milestones: List<GoalMilestone> = emptyList(),
+        category: String = ""
+    ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
         val ref = db.collection("users").document(uid).collection("goals").document()
@@ -398,9 +636,15 @@ class ExtendedFeaturesRepository(context: Context) {
             title = title.trim().take(140),
             periodType = periodType.name,
             periodKey = periodKey,
-            progress = 0
+            progress = 0,
+            category = category.trim().take(40),
+            description = description.trim().take(300),
+            dueDate = dueDate?.trim()?.ifBlank { null },
+            reminderDaysBefore = reminderDaysBefore.coerceIn(0, 14),
+            actionStep = actionStep.trim().take(140),
+            milestones = milestones
         )
-        val enc = EncryptedPayloadCodec.encryptPersonalGoal(uid, vk, model)
+        val enc = EncryptedPayloadCodec.encryptPersonalGoal(uid, vk, model.copy(progress = model.effectiveProgress()))
         val payload = mapOf(
             "title" to "•",
             "periodType" to GoalPeriodType.WEEKLY.name,
@@ -414,6 +658,33 @@ class ExtendedFeaturesRepository(context: Context) {
             ref.set(payload).await()
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "users/$uid/goals/${ref.id}")
+        }
+    }
+
+    suspend fun updateGoal(uid: String, updatedGoal: PersonalGoal) {
+        val vk = vaultManager.getVaultKey(uid)
+            ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
+        val ref = db.collection("users").document(uid).collection("goals").document(updatedGoal.id)
+        try {
+            val clean = updatedGoal.copy(
+                title = updatedGoal.title.trim().take(140),
+                category = updatedGoal.category.trim().take(40),
+                description = updatedGoal.description.trim().take(300),
+                dueDate = updatedGoal.dueDate?.trim()?.ifBlank { null },
+                reminderDaysBefore = updatedGoal.reminderDaysBefore.coerceIn(0, 14),
+                actionStep = updatedGoal.actionStep.trim().take(140),
+                progress = updatedGoal.effectiveProgress()
+            )
+            val enc = EncryptedPayloadCodec.encryptPersonalGoal(uid, vk, clean)
+            ref.update(
+                mapOf(
+                    "progress" to 0,
+                    "enc" to enc,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "users/$uid/goals/${updatedGoal.id}")
         }
     }
 
@@ -472,7 +743,9 @@ class ExtendedFeaturesRepository(context: Context) {
         periodKey: String,
         wins: String,
         misses: String,
-        nextFocus: String
+        nextFocus: String,
+        energyScore: Int? = null,
+        lesson: String = ""
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -485,7 +758,9 @@ class ExtendedFeaturesRepository(context: Context) {
             periodKey = periodKey,
             wins = wins.trim().take(600),
             misses = misses.trim().take(600),
-            nextFocus = nextFocus.trim().take(600)
+            nextFocus = nextFocus.trim().take(600),
+            energyScore = energyScore?.coerceIn(1, 10),
+            lesson = lesson.trim().take(400)
         )
         val enc = EncryptedPayloadCodec.encryptPeriodReview(uid, vk, model)
         val payload = mutableMapOf<String, Any>(
@@ -524,7 +799,13 @@ class ExtendedFeaturesRepository(context: Context) {
                 title = g.title.take(140),
                 periodType = g.periodType,
                 periodKey = g.periodKey,
-                progress = g.progress.coerceIn(0, 100)
+                progress = g.effectiveProgress(),
+                category = g.category,
+                description = g.description.take(300),
+                dueDate = g.dueDate,
+                reminderDaysBefore = g.reminderDaysBefore.coerceIn(0, 14),
+                actionStep = g.actionStep.take(140),
+                milestones = g.milestones
             )
             val enc = EncryptedPayloadCodec.encryptPublishedGoal(circleId, cKey, model)
             batch.set(
@@ -572,7 +853,9 @@ class ExtendedFeaturesRepository(context: Context) {
                 periodKey = r.periodKey,
                 wins = r.wins.take(600),
                 misses = r.misses.take(600),
-                nextFocus = r.nextFocus.take(600)
+                nextFocus = r.nextFocus.take(600),
+                energyScore = r.energyScore?.coerceIn(1, 10),
+                lesson = r.lesson.take(400)
             )
             val enc = EncryptedPayloadCodec.encryptPublishedReview(circleId, cKey, model)
             batch.set(
@@ -654,6 +937,8 @@ class ExtendedFeaturesRepository(context: Context) {
         shareGoalsWith: List<String>,
         shareReviews: ShareMode,
         shareReviewsWith: List<String>,
+        shareTasks: ShareMode,
+        shareTasksWith: List<String>,
         shareSchedule: ScheduleShareMode,
         shareScheduleAudience: ShareMode,
         shareScheduleWith: List<String>
@@ -667,6 +952,8 @@ class ExtendedFeaturesRepository(context: Context) {
                         "shareGoalsWith" to if (shareGoals == ShareMode.SELECTED) shareGoalsWith.distinct().take(50) else emptyList(),
                         "shareReviews" to shareReviews.name,
                         "shareReviewsWith" to if (shareReviews == ShareMode.SELECTED) shareReviewsWith.distinct().take(50) else emptyList(),
+                        "shareTasks" to shareTasks.name,
+                        "shareTasksWith" to if (shareTasks == ShareMode.SELECTED) shareTasksWith.distinct().take(50) else emptyList(),
                         "shareSchedule" to shareSchedule.name,
                         "shareScheduleAudience" to if (shareSchedule == ScheduleShareMode.NONE) ShareMode.NONE.name else shareScheduleAudience.name,
                         "shareScheduleWith" to if (shareSchedule != ScheduleShareMode.NONE && shareScheduleAudience == ShareMode.SELECTED) {
@@ -1081,6 +1368,134 @@ class ExtendedFeaturesRepository(context: Context) {
     }
 
     // =========================================================================
+    // 6B. ACCOUNTABILITY PARTNER PRESET NUDGES & QUICK Q&A (E2EE)
+    // =========================================================================
+
+    fun observeIncomingInteractions(circleId: String, myUid: String): Flow<List<PartnerInteraction>> = callbackFlow {
+        val reg = db.collection("circles").document(circleId)
+            .collection("interactions")
+            .whereEqualTo("recipientUid", myUid)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val cKey = vaultManager.getCircleKey(myUid, circleId)
+                val list = snap?.documents?.mapNotNull {
+                    it.toObject(PartnerInteraction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }?.map { EncryptedPayloadCodec.decryptPartnerInteraction(circleId, cKey, it) }
+                    ?.sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                    .orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observeSentInteractions(circleId: String, myUid: String): Flow<List<PartnerInteraction>> = callbackFlow {
+        val reg = db.collection("circles").document(circleId)
+            .collection("interactions")
+            .whereEqualTo("senderUid", myUid)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val cKey = vaultManager.getCircleKey(myUid, circleId)
+                val list = snap?.documents?.mapNotNull {
+                    it.toObject(PartnerInteraction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }?.map { EncryptedPayloadCodec.decryptPartnerInteraction(circleId, cKey, it) }
+                    ?.sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                    .orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun sendPartnerInteraction(
+        circleId: String,
+        senderUid: String,
+        senderName: String,
+        recipientUid: String,
+        recipientName: String,
+        kind: PartnerInteractionKind,
+        templateId: String,
+        promptText: String
+    ) {
+        val cKey = vaultManager.getCircleKey(senderUid, circleId)
+            ?: throw IllegalStateException("Syncing circle encryption key — please try again in a moment.")
+        val ref = db.collection("circles").document(circleId).collection("interactions").document()
+        val model = PartnerInteraction(
+            id = ref.id,
+            circleId = circleId,
+            senderUid = senderUid,
+            senderName = senderName.trim().ifBlank { "Member" }.take(60),
+            recipientUid = recipientUid,
+            recipientName = recipientName.trim().ifBlank { "Member" }.take(60),
+            kind = kind.name,
+            templateId = templateId.take(40),
+            promptText = promptText.take(160),
+            replyCode = "",
+            replyText = "",
+            status = PartnerInteractionStatus.SENT.name
+        )
+        val enc = EncryptedPayloadCodec.encryptPartnerInteraction(circleId, cKey, model)
+        val payload = mapOf<String, Any>(
+            "circleId" to circleId,
+            "senderUid" to senderUid,
+            "senderName" to "Member",
+            "recipientUid" to recipientUid,
+            "recipientName" to "Member",
+            "kind" to kind.name,
+            "templateId" to templateId.take(40),
+            "promptText" to "•",
+            "replyCode" to "",
+            "replyText" to "",
+            "status" to PartnerInteractionStatus.SENT.name,
+            "enc" to enc,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        try {
+            ref.set(payload).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "circles/$circleId/interactions/${ref.id}")
+        }
+    }
+
+    suspend fun respondToPartnerInteraction(
+        circleId: String,
+        interaction: PartnerInteraction,
+        recipientUid: String,
+        replyCode: String,
+        replyText: String,
+        status: PartnerInteractionStatus
+    ) {
+        val cKey = vaultManager.getCircleKey(recipientUid, circleId)
+            ?: throw IllegalStateException("Syncing circle encryption key — please try again in a moment.")
+        val updated = interaction.copy(
+            replyCode = replyCode.take(40),
+            replyText = replyText.take(120),
+            status = status.name
+        )
+        val enc = EncryptedPayloadCodec.encryptPartnerInteraction(circleId, cKey, updated)
+        val ref = db.collection("circles").document(circleId)
+            .collection("interactions").document(interaction.id)
+        try {
+            ref.update(
+                mapOf(
+                    "replyCode" to replyCode.take(40),
+                    "replyText" to "",
+                    "status" to status.name,
+                    "enc" to enc,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "circles/$circleId/interactions/${interaction.id}")
+        }
+    }
+
+    // =========================================================================
     // 7. ONE-TIME LEGACY PLAINTEXT -> E2EE MIGRATION FOR EXTENDED COLLECTIONS
     // =========================================================================
 
@@ -1181,16 +1596,41 @@ class ExtendedFeaturesRepository(context: Context) {
     suspend fun migrateGuestExtendedDataToCloud(uid: String, snapshot: GuestExtendedSnapshot): Boolean {
         if (vaultManager.getVaultKey(uid) == null) return false
         snapshot.todos.forEach { t ->
-            runCatching { addPersonalTodo(uid, t.title, t.dueDate) }
+            runCatching { addPersonalTodo(uid, t.title, t.dueDate, t.visibleToCircle, t.category, t.linkedGoalId) }
         }
         snapshot.scheduleEvents.forEach { ev ->
-            runCatching { addScheduleEvent(uid, ev.title, ev.date, ev.startMinute, ev.endMinute, ev.notes) }
+            runCatching {
+                addScheduleEvent(
+                    uid = uid,
+                    title = ev.title,
+                    date = ev.date,
+                    startMinute = ev.startMinute,
+                    endMinute = ev.endMinute,
+                    notes = ev.notes,
+                    category = ev.category,
+                    linkedTodoId = ev.linkedTodoId,
+                    linkedGoalId = ev.linkedGoalId
+                )
+            }
         }
         snapshot.goals.forEach { g ->
-            runCatching { addGoal(uid, g.title, g.type(), g.periodKey) }
+            runCatching {
+                addGoal(
+                    uid = uid,
+                    title = g.title,
+                    periodType = g.type(),
+                    periodKey = g.periodKey,
+                    description = g.description,
+                    dueDate = g.dueDate,
+                    reminderDaysBefore = g.reminderDaysBefore,
+                    actionStep = g.actionStep,
+                    milestones = g.milestones,
+                    category = g.category
+                )
+            }
         }
         snapshot.reviews.forEach { r ->
-            runCatching { savePeriodReview(uid, r.type(), r.periodKey, r.wins, r.misses, r.nextFocus) }
+            runCatching { savePeriodReview(uid, r.type(), r.periodKey, r.wins, r.misses, r.nextFocus, r.energyScore, r.lesson) }
         }
         snapshot.screenTimeByDate.values.forEach { st ->
             runCatching { savePersonalScreenTime(uid, st) }

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
@@ -79,9 +80,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.AccountabilityPresets
 import com.example.data.model.HabitPrivacy
 import com.example.data.model.HabitType
+import com.example.data.model.PartnerInteraction
+import com.example.data.model.PartnerReplyOption
 import com.example.data.model.PersonalDay
+import com.example.data.model.PersonalGoal
 import com.example.data.model.PersonalHabit
 import com.example.data.model.PersonalSprint
 import com.example.data.model.SprintDateUtils
@@ -90,6 +95,7 @@ import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CircleMemberOption
 import com.example.ui.components.HabitVisibilitySheet
+import com.example.ui.components.IncomingPartnerInteractionsCard
 import com.example.ui.components.SprintCheckControl
 import com.example.ui.components.SprintDivider
 import com.example.ui.components.SprintEmptyState
@@ -125,7 +131,16 @@ fun TodayScreen(
     onSetHabitPrivacy: (habitId: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
     onArchiveHabit: (habitId: String) -> Unit,
     onDeleteHabit: (habitId: String) -> Unit,
-    onSaveReflection: (freshness: Int?, dayRating: Int?, win: String) -> Unit,
+    onSaveReflection: (
+        freshness: Int?,
+        dayRating: Int?,
+        win: String,
+        moodTag: String,
+        focusMinutes: Int?,
+        sleepHours: Double?,
+        blocker: String,
+        tomorrowFocus: String
+    ) -> Unit,
     onDismissFirstRunHint: () -> Unit,
     onDismissPartnerHint: () -> Unit,
     onGoToCircleInvite: () -> Unit,
@@ -134,7 +149,13 @@ fun TodayScreen(
     onOpenSprintAnalytics: () -> Unit = {},
     onOpenScreenTime: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
-    circleMemberOptions: List<CircleMemberOption> = emptyList()
+    circleMemberOptions: List<CircleMemberOption> = emptyList(),
+    incomingInteractions: List<PartnerInteraction> = emptyList(),
+    circleNameById: Map<String, String> = emptyMap(),
+    goalsDueSoon: List<PersonalGoal> = emptyList(),
+    onReplyInteraction: (PartnerInteraction, PartnerReplyOption) -> Unit = { _, _ -> },
+    onDismissInteraction: (PartnerInteraction) -> Unit = {},
+    onOpenGoals: () -> Unit = {}
 ) {
     val tokens = LocalSprintTokens.current
     val todayIso = remember { SprintDateUtils.todayIso() }
@@ -170,19 +191,50 @@ fun TodayScreen(
         mutableFloatStateOf((day.dayRating ?: 0).toFloat())
     }
     var winText by remember(selectedDate) { mutableStateOf(day.win) }
+    var moodTag by remember(selectedDate, day.moodTag) { mutableStateOf(day.moodTag) }
+    var focusMinutes by remember(selectedDate, day.focusMinutes) { mutableStateOf(day.focusMinutes) }
+    var sleepHours by remember(selectedDate, day.sleepHours) { mutableStateOf(day.sleepHours) }
+    var blockerText by remember(selectedDate) { mutableStateOf(day.blocker) }
+    var tomorrowFocusText by remember(selectedDate) { mutableStateOf(day.tomorrowFocus) }
+
     LaunchedEffect(day.win, selectedDate) {
         if (day.win != winText && winText.isBlank()) {
             winText = day.win
         }
     }
-    LaunchedEffect(winText, selectedDate) {
-        if (winText != day.win && !isFutureDate) {
-            delay(500)
+    LaunchedEffect(day.blocker, selectedDate) {
+        if (day.blocker != blockerText && blockerText.isBlank()) {
+            blockerText = day.blocker
+        }
+    }
+    LaunchedEffect(day.tomorrowFocus, selectedDate) {
+        if (day.tomorrowFocus != tomorrowFocusText && tomorrowFocusText.isBlank()) {
+            tomorrowFocusText = day.tomorrowFocus
+        }
+    }
+
+    val saveReflectionNow: () -> Unit = {
+        if (!isFutureDate) {
             onSaveReflection(
                 freshnessVal.roundToInt().takeIf { it in 1..10 },
                 dayRatingVal.roundToInt().takeIf { it in 1..10 },
-                winText
+                winText,
+                moodTag,
+                focusMinutes,
+                sleepHours,
+                blockerText,
+                tomorrowFocusText
             )
+        }
+    }
+
+    LaunchedEffect(winText, blockerText, tomorrowFocusText, selectedDate) {
+        val textChanged = winText != day.win ||
+            blockerText != day.blocker ||
+            tomorrowFocusText != day.tomorrowFocus
+        if (textChanged && !isFutureDate) {
+            delay(500)
+            saveReflectionNow()
         }
     }
 
@@ -872,10 +924,79 @@ fun TodayScreen(
             }
 
             // 8. Personal Journal: Daily Reflection
+            if (incomingInteractions.isNotEmpty()) {
+                item(key = "today_partner_interactions") {
+                    IncomingPartnerInteractionsCard(
+                        interactions = incomingInteractions,
+                        circleNameById = circleNameById,
+                        onReply = onReplyInteraction,
+                        onDismiss = onDismissInteraction
+                    )
+                }
+            }
+
+            if (goalsDueSoon.isNotEmpty() && !isFutureDate) {
+                item(key = "today_goal_action_reminder") {
+                    val topGoal = goalsDueSoon.first()
+                    val daysLeft = topGoal.daysUntilDue(todayIso)
+                    val dueText = when {
+                        daysLeft == null -> topGoal.dueDate.orEmpty()
+                        daysLeft < 0 -> "Overdue by ${-daysLeft}d"
+                        daysLeft == 0 -> "Due today"
+                        daysLeft == 1 -> "Due tomorrow"
+                        else -> "Due in ${daysLeft}d"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = tokens.warning.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, tokens.warning.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenGoals)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = tokens.warning,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${topGoal.title} · $dueText",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = tokens.textPrimary
+                                )
+                                val nextStep = topGoal.actionStep.ifBlank {
+                                    topGoal.milestones.firstOrNull { !it.done }?.title
+                                        ?: "Take a 10-minute step today."
+                                }
+                                Text(
+                                    text = "Small action: $nextStep",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                            Text(
+                                text = "Goals",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tokens.warning
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "daily_reflection_journal") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SprintSectionHeader(
-                        title = "Daily Reflection",
+                        title = "Daily Check-In & Log",
                         trailingText = "Auto-saved"
                     )
                     SprintSurface(
@@ -888,6 +1009,98 @@ fun TodayScreen(
                             color = tokens.textSecondary
                         )
                         Spacer(Modifier.height(14.dp))
+
+                        // 1. Mood / Energy Tag (1-tap)
+                        Text("Mood & Energy", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AccountabilityPresets.MOOD_TAGS.forEach { (code, label) ->
+                                val selected = moodTag == code
+                                FilterChip(
+                                    selected = selected,
+                                    enabled = !isFutureDate,
+                                    onClick = {
+                                        moodTag = if (selected) "" else code
+                                        saveReflectionNow()
+                                    },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        // 2. Deep Focus & Sleep Hours
+                        Text("Deep Focus Time", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        val focusOptions = listOf(0 to "0m", 30 to "30m", 60 to "1h", 120 to "2h", 180 to "3h+")
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            focusOptions.forEach { (mins, label) ->
+                                val selected = focusMinutes == mins
+                                FilterChip(
+                                    selected = selected,
+                                    enabled = !isFutureDate,
+                                    onClick = {
+                                        focusMinutes = if (selected) null else mins
+                                        saveReflectionNow()
+                                    },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Sleep Duration", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = false,
+                                    enabled = !isFutureDate,
+                                    onClick = {
+                                        val next = ((sleepHours ?: 7.5) - 0.5).coerceAtLeast(3.0)
+                                        sleepHours = next
+                                        saveReflectionNow()
+                                    },
+                                    label = { Text("−") }
+                                )
+                                Text(
+                                    text = sleepHours?.let { String.format("%.1fh", it) } ?: "—",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = tokens.accent
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    enabled = !isFutureDate,
+                                    onClick = {
+                                        val next = ((sleepHours ?: 7.0) + 0.5).coerceAtMost(12.0)
+                                        sleepHours = next
+                                        saveReflectionNow()
+                                    },
+                                    label = { Text("+") }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
 
                         // After-Sleep Freshness
                         Row(
@@ -906,13 +1119,7 @@ fun TodayScreen(
                             value = freshnessVal,
                             enabled = !isFutureDate,
                             onValueChange = { freshnessVal = it },
-                            onValueChangeFinished = {
-                                onSaveReflection(
-                                    freshnessVal.roundToInt().takeIf { it in 1..10 },
-                                    dayRatingVal.roundToInt().takeIf { it in 1..10 },
-                                    winText
-                                )
-                            },
+                            onValueChangeFinished = { saveReflectionNow() },
                             valueRange = 0f..10f,
                             steps = 9,
                             colors = SliderDefaults.colors(
@@ -942,13 +1149,7 @@ fun TodayScreen(
                             value = dayRatingVal,
                             enabled = !isFutureDate,
                             onValueChange = { dayRatingVal = it },
-                            onValueChangeFinished = {
-                                onSaveReflection(
-                                    freshnessVal.roundToInt().takeIf { it in 1..10 },
-                                    dayRatingVal.roundToInt().takeIf { it in 1..10 },
-                                    winText
-                                )
-                            },
+                            onValueChangeFinished = { saveReflectionNow() },
                             valueRange = 0f..10f,
                             steps = 9,
                             colors = SliderDefaults.colors(
@@ -966,13 +1167,62 @@ fun TodayScreen(
                             enabled = !isFutureDate,
                             onValueChange = { winText = it.take(300) },
                             label = { Text("Small Daily Win") },
-                            placeholder = { Text("Write one win or lesson from today…") },
+                            placeholder = { Text("Write one win or progress moment from today…") },
                             minLines = 2,
                             maxLines = 4,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("small_daily_win_input")
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Text("Main Blocker / Friction", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AccountabilityPresets.BLOCKER_TAGS.forEach { (_, label) ->
+                                val selected = blockerText == label
+                                FilterChip(
+                                    selected = selected,
+                                    enabled = !isFutureDate,
+                                    onClick = {
+                                        blockerText = if (selected) "" else label
+                                        saveReflectionNow()
+                                    },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = blockerText,
+                            enabled = !isFutureDate,
+                            onValueChange = { blockerText = it.take(240) },
+                            label = { Text("Blocker note (optional)") },
+                            placeholder = { Text("What slowed you down today?") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        OutlinedTextField(
+                            value = tomorrowFocusText,
+                            enabled = !isFutureDate,
+                            onValueChange = { tomorrowFocusText = it.take(240) },
+                            label = { Text("Tomorrow's #1 Priority") },
+                            placeholder = { Text("One concrete thing that would make tomorrow a win") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tomorrow_focus_input")
                         )
                     }
                 }

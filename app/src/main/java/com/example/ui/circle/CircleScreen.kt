@@ -82,6 +82,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.FilterChip
 import com.example.AppConfig
@@ -96,6 +97,11 @@ import com.example.data.model.DefaultSprintHabitTemplate
 import com.example.data.model.HabitType
 import com.example.data.model.JoinRequest
 import com.example.data.model.LeaderboardEntry
+import com.example.data.model.PartnerInteraction
+import com.example.data.model.PartnerInteractionStatus
+import com.example.data.model.PartnerNudgePreset
+import com.example.data.model.PartnerQuestionPreset
+import com.example.data.model.PartnerReplyOption
 import com.example.data.model.PeerPublishedBundle
 import com.example.data.model.PeerScreenTimeSnapshot
 import com.example.data.model.PersonalScreenTime
@@ -108,6 +114,8 @@ import com.example.data.model.SharingEvaluator
 import com.example.data.model.SprintStats
 import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.IncomingPartnerInteractionsCard
+import com.example.ui.components.PartnerInteractionSheet
 import com.example.ui.components.SprintAvatarStack
 import com.example.ui.components.SprintCheckControl
 import com.example.ui.components.SprintDivider
@@ -197,7 +205,13 @@ fun CircleScreen(
     onRetryKeySync: (circleId: String) -> Unit = {},
     latestReleaseUrl: String? = null,
     isGuest: Boolean = false,
-    onConnectGoogleAccount: () -> Unit = {}
+    onConnectGoogleAccount: () -> Unit = {},
+    incomingInteractions: List<PartnerInteraction> = emptyList(),
+    sentInteractionsInActiveCircle: List<PartnerInteraction> = emptyList(),
+    onSendPartnerNudge: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerNudgePreset) -> Unit = { _, _, _, _ -> },
+    onSendPartnerQuestion: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerQuestionPreset) -> Unit = { _, _, _, _ -> },
+    onReplyInteraction: (PartnerInteraction, PartnerReplyOption) -> Unit = { _, _ -> },
+    onDismissInteraction: (PartnerInteraction) -> Unit = {}
 ) {
     val tokens = LocalSprintTokens.current
     val context = LocalContext.current
@@ -268,6 +282,7 @@ fun CircleScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showSharingEditor by remember(activeCircle?.id) { mutableStateOf(false) }
+    var interactionTarget by remember { mutableStateOf<CircleMember?>(null) }
     var showMultiUseInviteDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDefaultSprintDialog by remember { mutableStateOf(false) }
@@ -701,6 +716,132 @@ fun CircleScreen(
                             }
 
                             // 2. Quick Contextual Shortcuts: Sprint Analytics + Screen Time + Privacy
+                            if (incomingInteractions.isNotEmpty()) {
+                                item(key = "circle_incoming_interactions") {
+                                    IncomingPartnerInteractionsCard(
+                                        interactions = incomingInteractions,
+                                        circleNameById = mapOf(activeCircle.id to activeCircle.name),
+                                        onReply = onReplyInteraction,
+                                        onDismiss = onDismissInteraction
+                                    )
+                                }
+                            }
+
+                            if (sentInteractionsInActiveCircle.isNotEmpty()) {
+                                item(key = "circle_sent_interactions") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SprintSectionHeader(
+                                            title = "Recent Nudges & Q&As",
+                                            trailingText = "${sentInteractionsInActiveCircle.size} sent"
+                                        )
+                                        SprintSurface(modifier = Modifier.fillMaxWidth()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                sentInteractionsInActiveCircle.take(4).forEachIndexed { idx, sent ->
+                                                    val replied = sent.status == PartnerInteractionStatus.ANSWERED.name
+                                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        Text(
+                                                            text = "To ${sent.recipientName}: ${sent.promptText}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = tokens.textPrimary
+                                                        )
+                                                        Text(
+                                                            text = when {
+                                                                replied && sent.replyText.isNotBlank() ->
+                                                                    "Reply: \"${sent.replyText}\""
+                                                                sent.status == PartnerInteractionStatus.DISMISSED.name ->
+                                                                    "Acknowledged"
+                                                                else -> "Waiting for response"
+                                                            },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (replied) tokens.success else tokens.textSecondary
+                                                        )
+                                                    }
+                                                    if (idx < sentInteractionsInActiveCircle.take(4).lastIndex) {
+                                                        SprintDivider()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isAdminOrOwner && members.size <= 1) {
+                                item(key = "pulse_invite_solo_banner") {
+                                    val firstInvite = activeInvites.firstOrNull()
+                                    SprintSurface(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.GroupAdd,
+                                                contentDescription = null,
+                                                tint = tokens.accent,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    text = "Invite your accountability partner",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = tokens.textPrimary
+                                                )
+                                                Text(
+                                                    text = if (firstInvite != null) {
+                                                        "Code: ${firstInvite.code} · Shares GitHub APK link + join steps."
+                                                    } else {
+                                                        "Generate an invite code to share the APK link and join steps."
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = tokens.textSecondary
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        if (firstInvite != null) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                SprintPrimaryButton(
+                                                    text = "Share APK & Code",
+                                                    icon = Icons.Rounded.Share,
+                                                    onClick = {
+                                                        shareInviteMessage(
+                                                            context,
+                                                            activeCircle.name,
+                                                            firstInvite.code,
+                                                            latestReleaseUrl
+                                                        )
+                                                    },
+                                                    modifier = Modifier.weight(1.3f)
+                                                )
+                                                SprintSecondaryButton(
+                                                    text = firstInvite.code,
+                                                    icon = Icons.Rounded.ContentCopy,
+                                                    onClick = {
+                                                        copyInviteCode(context, firstInvite.code)
+                                                        onShowMessage("Invite code ${firstInvite.code} copied!")
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        } else {
+                                            SprintPrimaryButton(
+                                                text = "Generate invite code",
+                                                icon = Icons.Rounded.Add,
+                                                enabled = !busy,
+                                                onClick = { onCreateInvite(activeCircle.id, AppConfig.DEFAULT_INVITE_MAX_USES) },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             item(key = "circle_quick_links") {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -904,6 +1045,16 @@ fun CircleScreen(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
+                                                if (!isMe) {
+                                                    IconButton(onClick = { interactionTarget = member }) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.NotificationsActive,
+                                                            contentDescription = "Nudge or ask ${member.displayName}",
+                                                            tint = tokens.accent,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
                                                 if (!unlocked) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Lock,
@@ -1030,6 +1181,7 @@ fun CircleScreen(
                                                 lockedReason = if (!isMe && access?.canView != true) access?.reason else null,
                                                 callerIsOwner = isOwner,
                                                 callerIsAdmin = isAdminOrOwner && !isOwner,
+                                                onNudge = if (!isMe) { { interactionTarget = member } } else null,
                                                 onTapSprint = if (isMe || access?.canView == true) {
                                                     { onOpenMemberSprint(if (isMe) null else member.memberUid()) }
                                                 } else null,
@@ -1786,6 +1938,26 @@ fun CircleScreen(
             )
         }
     }
+
+    interactionTarget?.let { partner ->
+        if (activeCircle != null) {
+            PartnerInteractionSheet(
+                partnerName = partner.displayName,
+                partnerColorHex = partner.avatarColor,
+                partnerPhotoUrl = partner.photoUrl,
+                circleName = activeCircle.name,
+                onDismiss = { interactionTarget = null },
+                onSendNudge = { preset ->
+                    onSendPartnerNudge(activeCircle.id, partner.memberUid(), partner.displayName, preset)
+                    interactionTarget = null
+                },
+                onSendQuestion = { preset ->
+                    onSendPartnerQuestion(activeCircle.id, partner.memberUid(), partner.displayName, preset)
+                    interactionTarget = null
+                }
+            )
+        }
+    }
 }
 
 @Composable
@@ -1796,6 +1968,7 @@ private fun MemberRow(
     lockedReason: String?,
     callerIsOwner: Boolean,
     callerIsAdmin: Boolean,
+    onNudge: (() -> Unit)? = null,
     onTapSprint: (() -> Unit)?,
     onPromote: () -> Unit,
     onDemote: () -> Unit,
@@ -1854,7 +2027,18 @@ private fun MemberRow(
                 )
             }
 
-            if (lockedReason != null) {
+            if (onNudge != null) {
+            IconButton(onClick = onNudge) {
+                Icon(
+                    imageVector = Icons.Rounded.NotificationsActive,
+                    contentDescription = "Nudge or ask ${member.displayName}",
+                    tint = tokens.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        if (lockedReason != null) {
                 Text(
                     text = lockedReason,
                     style = MaterialTheme.typography.labelSmall,
@@ -1866,6 +2050,17 @@ private fun MemberRow(
                     text = if (todayPercent != null) "Today $todayPercent% · View sprint →" else "Waiting for check-in",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                     color = tokens.accent
+                )
+            }
+        }
+
+        if (onNudge != null) {
+            IconButton(onClick = onNudge) {
+                Icon(
+                    imageVector = Icons.Rounded.NotificationsActive,
+                    contentDescription = "Nudge or ask ${member.displayName}",
+                    tint = tokens.accent,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -2066,8 +2261,8 @@ private fun shareInviteMessage(
     val safeUrl = releaseUrl?.takeIf { AppConfig.isSafeHttpsUrl(it) }
     val message = if (safeUrl != null) {
         "Join my accountability circle '$circleName' on SprintCircle!\n" +
-            "1) Download the app (if new): $safeUrl\n" +
-            "2) Open SprintCircle & sign in with Google\n" +
+            "1) Download APK (allow 'Install unknown apps' if prompted): $safeUrl\n" +
+            "2) Sign in with Google\n" +
             "3) Go to Circles → Join with invite code: $code"
     } else {
         "Join my accountability circle '$circleName' on SprintCircle!\n" +

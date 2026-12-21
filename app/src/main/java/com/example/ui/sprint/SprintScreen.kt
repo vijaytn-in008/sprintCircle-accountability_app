@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
@@ -82,6 +83,8 @@ import com.example.data.model.CircleDefaultSprint
 import com.example.data.model.CircleMember
 import com.example.data.model.DayCheer
 import com.example.data.model.HabitType
+import com.example.data.model.PartnerNudgePreset
+import com.example.data.model.PartnerQuestionPreset
 import com.example.data.model.PeerPublishedBundle
 import com.example.data.model.PeriodUtils
 import com.example.data.model.PersonalDay
@@ -95,6 +98,7 @@ import com.example.data.model.SprintDateUtils
 import com.example.data.model.SprintStats
 import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.PartnerInteractionSheet
 import com.example.ui.components.SprintDivider
 import com.example.ui.components.SprintEmptyState
 import com.example.ui.components.SprintPrimaryButton
@@ -136,7 +140,9 @@ fun SprintScreen(
     onToggleMyHabitOnDate: (habitId: String, date: String) -> Unit,
     onSelectCircle: (String) -> Unit,
     onImportPdfClick: () -> Unit,
-    onOpenCircleTab: () -> Unit
+    onOpenCircleTab: () -> Unit,
+    onSendPartnerNudge: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerNudgePreset) -> Unit = { _, _, _, _ -> },
+    onSendPartnerQuestion: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerQuestionPreset) -> Unit = { _, _, _, _ -> }
 ) {
     val tokens = LocalSprintTokens.current
     val haptic = LocalHapticFeedback.current
@@ -149,6 +155,7 @@ fun SprintScreen(
     var showSprintSwitcher by remember { mutableStateOf(false) }
     var showNewSprintDialog by remember { mutableStateOf(false) }
     var sprintPendingDelete by remember { mutableStateOf<PersonalSprint?>(null) }
+    var showPartnerInteractionSheet by remember { mutableStateOf(false) }
 
     val selectedPeer = remember(viewingPeerUid, activeCircleMembers) {
         viewingPeerUid?.let { pid -> activeCircleMembers.firstOrNull { it.memberUid() == pid } }
@@ -290,6 +297,20 @@ fun SprintScreen(
                                     }
                                 }
                             }
+                        } else if (selectedPeer != null && activeCircle != null) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { showPartnerInteractionSheet = true },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = tokens.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("Nudge / Ask") }
+                            )
                         }
                     }
 
@@ -540,10 +561,15 @@ fun SprintScreen(
                     if (summary == null) {
                         item(key = "peer_no_published_yet") {
                             SprintSurface(modifier = Modifier.fillMaxWidth()) {
+                                val peerSubtitle = if (!selectedPeer.sharingConfigured) {
+                                    "${selectedPeer.displayName} hasn't confirmed sharing preferences in this circle yet."
+                                } else {
+                                    "Syncing end-to-end encryption keys or waiting for ${selectedPeer.displayName}'s first published check-in in this circle."
+                                }
                                 SprintEmptyState(
                                     icon = Icons.Rounded.AutoAwesome,
                                     title = "${selectedPeer.displayName} hasn't published yet",
-                                    subtitle = "Once they log check-ins or confirm sharing in this circle, their analytics will appear here."
+                                    subtitle = peerSubtitle
                                 )
                             }
                         }
@@ -618,6 +644,10 @@ fun SprintScreen(
                                             freshness = peerRefl?.freshness,
                                             dayRating = peerRefl?.dayRating,
                                             win = peerRefl?.win.orEmpty(),
+                                            moodTag = peerRefl?.moodTag.orEmpty(),
+                                            focusMinutes = peerRefl?.focusMinutes,
+                                            sleepHours = peerRefl?.sleepHours,
+                                            tomorrowFocus = peerRefl?.tomorrowFocus.orEmpty(),
                                             cheers = dayCheers,
                                             circleName = activeCircle?.name
                                         )
@@ -807,6 +837,24 @@ fun SprintScreen(
             onCreate = { title, start, end, copy, useDefault ->
                 onCreateSprint(title, start, end, copy, useDefault)
                 showNewSprintDialog = false
+            }
+        )
+    }
+
+    if (showPartnerInteractionSheet && selectedPeer != null && activeCircle != null) {
+        PartnerInteractionSheet(
+            partnerName = selectedPeer.displayName,
+            partnerColorHex = selectedPeer.avatarColor,
+            partnerPhotoUrl = selectedPeer.photoUrl,
+            circleName = activeCircle.name,
+            onDismiss = { showPartnerInteractionSheet = false },
+            onSendNudge = { preset ->
+                onSendPartnerNudge(activeCircle.id, selectedPeer.memberUid(), selectedPeer.displayName, preset)
+                showPartnerInteractionSheet = false
+            },
+            onSendQuestion = { preset ->
+                onSendPartnerQuestion(activeCircle.id, selectedPeer.memberUid(), selectedPeer.displayName, preset)
+                showPartnerInteractionSheet = false
             }
         )
     }
@@ -1107,6 +1155,10 @@ private fun SelectedDaySummaryBlock(
     freshness: Int?,
     dayRating: Int?,
     win: String,
+    moodTag: String = "",
+    focusMinutes: Int? = null,
+    sleepHours: Double? = null,
+    tomorrowFocus: String = "",
     cheers: List<DayCheer>,
     circleName: String?
 ) {
@@ -1132,11 +1184,32 @@ private fun SelectedDaySummaryBlock(
             )
         }
 
-        if (freshness != null || dayRating != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (freshness != null || dayRating != null || moodTag.isNotBlank() || focusMinutes != null || sleepHours != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (moodTag.isNotBlank()) {
+                    SprintStatusBadge(
+                        label = moodTag,
+                        tint = tokens.accent,
+                        background = tokens.accentSubtle
+                    )
+                }
+                if (focusMinutes != null) {
+                    SprintStatusBadge(
+                        label = "Focus ${focusMinutes}m",
+                        tint = tokens.textPrimary,
+                        background = tokens.surfaceVariant
+                    )
+                }
+                if (sleepHours != null) {
+                    SprintStatusBadge(
+                        label = String.format("%.1fh sleep", sleepHours),
+                        tint = tokens.textPrimary,
+                        background = tokens.surfaceVariant
+                    )
+                }
                 if (freshness != null) {
                     SprintStatusBadge(
-                        label = "Sleep $freshness/10",
+                        label = "Fresh $freshness/10",
                         tint = tokens.textPrimary,
                         background = tokens.surfaceVariant
                     )
@@ -1156,6 +1229,13 @@ private fun SelectedDaySummaryBlock(
                 text = "“$win”",
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.textPrimary
+            )
+        }
+        if (tomorrowFocus.isNotBlank()) {
+            Text(
+                text = "Next: $tomorrowFocus",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textSecondary
             )
         }
 

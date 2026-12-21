@@ -24,6 +24,9 @@ import com.example.R
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.Circle
 import com.example.data.model.CircleMember
+import com.example.data.model.PartnerInteraction
+import com.example.data.model.PartnerInteractionStatus
+import com.example.data.model.PersonalGoal
 import com.example.data.model.PublishedSummary
 import com.example.data.model.SharingEvaluator
 import com.example.data.model.SprintDateUtils
@@ -122,6 +125,51 @@ class DailyReminderWorker(
             Log.w(TAG, "Daily reminder post failed: ${it.message}")
         }
 
+        // Also remind about any personal goals hitting their configured due-date reminder window
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        if (uid != null) {
+            runCatching {
+                val db = FirebaseFirestore.getInstance(applicationContext.getString(R.string.firestore_database_id))
+                val vault = VaultKeyManager.getInstance(applicationContext)
+                val init = vault.initializeForUser(db, uid)
+                val vk = vault.getVaultKey(uid)
+                if (init.ready && vk != null) {
+                    val todayIso = SprintDateUtils.todayIso()
+                    val goals = db.collection("users").document(uid).collection("goals")
+                        .get().await().documents.mapNotNull {
+                            it.toObject(PersonalGoal::class.java)
+                        }.map { EncryptedPayloadCodec.decryptPersonalGoal(uid, vk, it) }
+                        .filter { it.isInReminderWindow(todayIso) }
+
+                    goals.take(2).forEachIndexed { idx, g ->
+                        val daysLeft = g.daysUntilDue(todayIso) ?: 0
+                        val whenLabel = when (daysLeft) {
+                            0 -> "due today"
+                            1 -> "due tomorrow"
+                            else -> "due in $daysLeft days"
+                        }
+                        val body = if (g.actionStep.isNotBlank()) {
+                            "Small step: ${g.actionStep}"
+                        } else {
+                            "Take one small step today to hit ${g.title}."
+                        }
+                        val goalNotif = NotificationCompat.Builder(
+                            applicationContext,
+                            SprintCircleNotificationChannels.CHANNEL_DAILY_REMINDER
+                        )
+                            .setSmallIcon(R.mipmap.ic_launcher)
+                            .setContentTitle("${g.title} ($whenLabel)")
+                            .setContentText(body)
+                            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                            .setAutoCancel(true)
+                            .setContentIntent(SprintCircleNotificationChannels.buildLaunchPendingIntent(applicationContext))
+                            .build()
+                        NotificationManagerCompat.from(applicationContext).notify(1010 + idx, goalNotif)
+                    }
+                }
+            }
+        }
+
         return Result.success()
     }
 }
@@ -216,6 +264,40 @@ class PeerCompletionCheckWorker(
                         alreadyNotified.add(key)
                     }
                 }
+
+                // Also notify on incoming unread partner nudges / quick questions
+                val incomingDocs = runCatching {
+                    cDoc.reference.collection("interactions")
+                        .whereEqualTo("recipientUid", uid)
+                        .get().await().documents
+                }.getOrNull().orEmpty()
+                incomingDocs.mapNotNull { it.toObject(PartnerInteraction::class.java) }
+                    .map { EncryptedPayloadCodec.decryptPartnerInteraction(circle.id, cKey, it) }
+                    .filter { it.interactionStatus() == PartnerInteractionStatus.SENT }
+                    .forEach { interaction ->
+                        val iKey = "interaction:${interaction.id}"
+                        if (iKey !in alreadyNotified) {
+                            val notification = NotificationCompat.Builder(
+                                applicationContext,
+                                SprintCircleNotificationChannels.CHANNEL_PEER_COMPLETIONS
+                            )
+                                .setSmallIcon(R.mipmap.ic_launcher)
+                                .setContentTitle("${interaction.senderName} in ${circle.name}")
+                                .setContentText(interaction.promptText)
+                                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                                .setAutoCancel(true)
+                                .setContentIntent(
+                                    SprintCircleNotificationChannels.buildLaunchPendingIntent(applicationContext)
+                                )
+                                .build()
+                            runCatching {
+                                NotificationManagerCompat.from(applicationContext)
+                                    .notify(notifCounter++, notification)
+                            }
+                            prefs.markCompletionNotified(iKey, todayIso)
+                            alreadyNotified.add(iKey)
+                        }
+                    }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Peer completion check skipped: ${e.message}")

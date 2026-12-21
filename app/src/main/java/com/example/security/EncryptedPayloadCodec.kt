@@ -5,8 +5,10 @@ import com.example.data.model.CircleDefaultSprint
 import com.example.data.model.CircleTodo
 import com.example.data.model.DayCheer
 import com.example.data.model.DefaultSprintHabitTemplate
+import com.example.data.model.GoalMilestone
 import com.example.data.model.HabitPrivacy
 import com.example.data.model.HabitType
+import com.example.data.model.PartnerInteraction
 import com.example.data.model.PeriodReview
 import com.example.data.model.PersonalDay
 import com.example.data.model.PersonalGoal
@@ -23,6 +25,7 @@ import com.example.data.model.PublishedScheduleEvent
 import com.example.data.model.PublishedScreenTimeApps
 import com.example.data.model.PublishedScreenTimeTotal
 import com.example.data.model.PublishedSummary
+import com.example.data.model.PublishedTodo
 import com.example.data.model.ScheduleEvent
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,6 +42,9 @@ object EncryptedPayloadCodec {
 
     private fun JSONObject.optNullableInt(key: String): Int? =
         if (has(key) && !isNull(key)) optInt(key) else null
+
+    private fun JSONObject.optNullableDouble(key: String): Double? =
+        if (has(key) && !isNull(key)) optDouble(key).takeIf { !it.isNaN() } else null
 
     private fun JSONObject.optNullableString(key: String): String? =
         if (has(key) && !isNull(key)) optString(key).takeIf { it.isNotEmpty() } else null
@@ -117,6 +123,11 @@ object EncryptedPayloadCodec {
             .put("freshness", day.freshness ?: JSONObject.NULL)
             .put("dayRating", day.dayRating ?: JSONObject.NULL)
             .put("win", day.win)
+            .put("moodTag", day.moodTag)
+            .put("focusMinutes", day.focusMinutes ?: JSONObject.NULL)
+            .put("sleepHours", day.sleepHours ?: JSONObject.NULL)
+            .put("blocker", day.blocker)
+            .put("tomorrowFocus", day.tomorrowFocus)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "day"))
     }
 
@@ -131,7 +142,12 @@ object EncryptedPayloadCodec {
                 doneHabitIds = arr.toStringList(),
                 freshness = json.optNullableInt("freshness"),
                 dayRating = json.optNullableInt("dayRating"),
-                win = json.optString("win", "")
+                win = json.optString("win", ""),
+                moodTag = json.optString("moodTag", ""),
+                focusMinutes = json.optNullableInt("focusMinutes"),
+                sleepHours = json.optNullableDouble("sleepHours"),
+                blocker = json.optString("blocker", ""),
+                tomorrowFocus = json.optString("tomorrowFocus", "")
             )
         }.getOrDefault(day)
     }
@@ -305,6 +321,11 @@ object EncryptedPayloadCodec {
             .put("freshness", reflection.freshness ?: JSONObject.NULL)
             .put("dayRating", reflection.dayRating ?: JSONObject.NULL)
             .put("win", reflection.win)
+            .put("moodTag", reflection.moodTag)
+            .put("focusMinutes", reflection.focusMinutes ?: JSONObject.NULL)
+            .put("sleepHours", reflection.sleepHours ?: JSONObject.NULL)
+            .put("blocker", reflection.blocker)
+            .put("tomorrowFocus", reflection.tomorrowFocus)
         return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_reflection"))
     }
 
@@ -321,7 +342,12 @@ object EncryptedPayloadCodec {
                 date = json.optString("date", reflection.date),
                 freshness = json.optNullableInt("freshness"),
                 dayRating = json.optNullableInt("dayRating"),
-                win = json.optString("win", "")
+                win = json.optString("win", ""),
+                moodTag = json.optString("moodTag", ""),
+                focusMinutes = json.optNullableInt("focusMinutes"),
+                sleepHours = json.optNullableDouble("sleepHours"),
+                blocker = json.optString("blocker", ""),
+                tomorrowFocus = json.optString("tomorrowFocus", "")
             )
         }.getOrDefault(reflection)
     }
@@ -335,6 +361,9 @@ object EncryptedPayloadCodec {
             .put("title", todo.title)
             .put("dueDate", todo.dueDate ?: JSONObject.NULL)
             .put("done", todo.done)
+            .put("visibleToCircle", todo.visibleToCircle)
+            .put("category", todo.category)
+            .put("linkedGoalId", todo.linkedGoalId)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "todo"))
     }
 
@@ -346,7 +375,33 @@ object EncryptedPayloadCodec {
             todo.copy(
                 title = json.optString("title", todo.title),
                 dueDate = json.optNullableString("dueDate"),
-                done = json.optBoolean("done", todo.done)
+                done = json.optBoolean("done", todo.done),
+                visibleToCircle = json.optBoolean("visibleToCircle", todo.visibleToCircle),
+                category = json.optString("category", ""),
+                linkedGoalId = json.optString("linkedGoalId", "")
+            )
+        }.getOrDefault(todo)
+    }
+
+    fun encryptPublishedTodo(circleId: String, circleKey: ByteArray, todo: PublishedTodo): String {
+        val json = JSONObject()
+            .put("title", todo.title)
+            .put("dueDate", todo.dueDate ?: JSONObject.NULL)
+            .put("done", todo.done)
+            .put("category", todo.category)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_todo"))
+    }
+
+    fun decryptPublishedTodo(circleId: String, circleKey: ByteArray?, todo: PublishedTodo): PublishedTodo {
+        val raw = todo.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return todo
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_todo")))
+            todo.copy(
+                title = json.optString("title", todo.title),
+                dueDate = json.optNullableString("dueDate"),
+                done = json.optBoolean("done", todo.done),
+                category = json.optString("category", "")
             )
         }.getOrDefault(todo)
     }
@@ -358,6 +413,7 @@ object EncryptedPayloadCodec {
             .put("assigneeName", todo.assigneeName ?: JSONObject.NULL)
             .put("dueDate", todo.dueDate ?: JSONObject.NULL)
             .put("done", todo.done)
+            .put("category", todo.category)
         return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "circle_todo"))
     }
 
@@ -372,7 +428,8 @@ object EncryptedPayloadCodec {
                 assigneeUid = json.optNullableString("assigneeUid"),
                 assigneeName = json.optNullableString("assigneeName"),
                 dueDate = json.optNullableString("dueDate"),
-                done = json.optBoolean("done", todo.done)
+                done = json.optBoolean("done", todo.done),
+                category = json.optString("category", "")
             )
         }.getOrDefault(todo)
     }
@@ -384,6 +441,9 @@ object EncryptedPayloadCodec {
             .put("startMinute", event.startMinute)
             .put("endMinute", event.endMinute)
             .put("notes", event.notes)
+            .put("category", event.category)
+            .put("linkedTodoId", event.linkedTodoId)
+            .put("linkedGoalId", event.linkedGoalId)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "schedule"))
     }
 
@@ -397,7 +457,10 @@ object EncryptedPayloadCodec {
                 date = json.optString("date", event.date),
                 startMinute = json.optInt("startMinute", event.startMinute),
                 endMinute = json.optInt("endMinute", event.endMinute),
-                notes = json.optString("notes", "")
+                notes = json.optString("notes", ""),
+                category = json.optString("category", ""),
+                linkedTodoId = json.optString("linkedTodoId", ""),
+                linkedGoalId = json.optString("linkedGoalId", "")
             )
         }.getOrDefault(event)
     }
@@ -414,6 +477,7 @@ object EncryptedPayloadCodec {
             .put("endMinute", event.endMinute)
             .put("notes", if (event.busyOnly) "" else event.notes)
             .put("busyOnly", event.busyOnly)
+            .put("category", if (event.busyOnly) "" else event.category)
         return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_schedule"))
     }
 
@@ -432,17 +496,49 @@ object EncryptedPayloadCodec {
                 startMinute = json.optInt("startMinute", event.startMinute),
                 endMinute = json.optInt("endMinute", event.endMinute),
                 notes = json.optString("notes", ""),
-                busyOnly = json.optBoolean("busyOnly", true)
+                busyOnly = json.optBoolean("busyOnly", true),
+                category = json.optString("category", "")
             )
         }.getOrDefault(event)
     }
+
+    private fun milestonesToJson(list: List<GoalMilestone>): JSONArray {
+        val arr = JSONArray()
+        list.forEach { m ->
+            arr.put(
+                JSONObject()
+                    .put("id", m.id)
+                    .put("title", m.title)
+                    .put("done", m.done)
+            )
+        }
+        return arr
+    }
+
+    private fun JSONArray.toMilestonesList(): List<GoalMilestone> =
+        (0 until length()).mapNotNull { idx ->
+            val o = optJSONObject(idx) ?: return@mapNotNull null
+            val title = o.optString("title").trim()
+            if (title.isEmpty()) return@mapNotNull null
+            GoalMilestone(
+                id = o.optString("id").ifBlank { "m_$idx" },
+                title = title,
+                done = o.optBoolean("done", false)
+            )
+        }
 
     fun encryptPersonalGoal(uid: String, vaultKey: ByteArray, goal: PersonalGoal): String {
         val json = JSONObject()
             .put("title", goal.title)
             .put("periodType", goal.periodType)
             .put("periodKey", goal.periodKey)
-            .put("progress", goal.progress)
+            .put("progress", goal.effectiveProgress())
+            .put("category", goal.category)
+            .put("description", goal.description)
+            .put("dueDate", goal.dueDate ?: JSONObject.NULL)
+            .put("reminderDaysBefore", goal.reminderDaysBefore)
+            .put("actionStep", goal.actionStep)
+            .put("milestones", milestonesToJson(goal.milestones))
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "goal"))
     }
 
@@ -451,11 +547,18 @@ object EncryptedPayloadCodec {
         if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return goal
         return runCatching {
             val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "goal")))
+            val milestones = json.optJSONArray("milestones")?.toMilestonesList().orEmpty()
             goal.copy(
                 title = json.optString("title", goal.title),
                 periodType = json.optString("periodType", goal.periodType),
                 periodKey = json.optString("periodKey", goal.periodKey),
-                progress = json.optInt("progress", 0)
+                progress = json.optInt("progress", 0),
+                category = json.optString("category", ""),
+                description = json.optString("description", ""),
+                dueDate = json.optNullableString("dueDate"),
+                reminderDaysBefore = json.optInt("reminderDaysBefore", 3).coerceIn(0, 14),
+                actionStep = json.optString("actionStep", ""),
+                milestones = milestones
             )
         }.getOrDefault(goal)
     }
@@ -466,6 +569,12 @@ object EncryptedPayloadCodec {
             .put("periodType", goal.periodType)
             .put("periodKey", goal.periodKey)
             .put("progress", goal.progress)
+            .put("category", goal.category)
+            .put("description", goal.description)
+            .put("dueDate", goal.dueDate ?: JSONObject.NULL)
+            .put("reminderDaysBefore", goal.reminderDaysBefore)
+            .put("actionStep", goal.actionStep)
+            .put("milestones", milestonesToJson(goal.milestones))
         return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_goal"))
     }
 
@@ -474,11 +583,18 @@ object EncryptedPayloadCodec {
         if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return goal
         return runCatching {
             val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_goal")))
+            val milestones = json.optJSONArray("milestones")?.toMilestonesList().orEmpty()
             goal.copy(
                 title = json.optString("title", goal.title),
                 periodType = json.optString("periodType", goal.periodType),
                 periodKey = json.optString("periodKey", goal.periodKey),
-                progress = json.optInt("progress", 0)
+                progress = json.optInt("progress", 0),
+                category = json.optString("category", ""),
+                description = json.optString("description", ""),
+                dueDate = json.optNullableString("dueDate"),
+                reminderDaysBefore = json.optInt("reminderDaysBefore", 3).coerceIn(0, 14),
+                actionStep = json.optString("actionStep", ""),
+                milestones = milestones
             )
         }.getOrDefault(goal)
     }
@@ -490,6 +606,8 @@ object EncryptedPayloadCodec {
             .put("wins", review.wins)
             .put("misses", review.misses)
             .put("nextFocus", review.nextFocus)
+            .put("energyScore", review.energyScore ?: JSONObject.NULL)
+            .put("lesson", review.lesson)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "review"))
     }
 
@@ -503,7 +621,9 @@ object EncryptedPayloadCodec {
                 periodKey = json.optString("periodKey", review.periodKey),
                 wins = json.optString("wins", ""),
                 misses = json.optString("misses", ""),
-                nextFocus = json.optString("nextFocus", "")
+                nextFocus = json.optString("nextFocus", ""),
+                energyScore = json.optNullableInt("energyScore"),
+                lesson = json.optString("lesson", "")
             )
         }.getOrDefault(review)
     }
@@ -515,6 +635,8 @@ object EncryptedPayloadCodec {
             .put("wins", review.wins)
             .put("misses", review.misses)
             .put("nextFocus", review.nextFocus)
+            .put("energyScore", review.energyScore ?: JSONObject.NULL)
+            .put("lesson", review.lesson)
         return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_review"))
     }
 
@@ -528,7 +650,9 @@ object EncryptedPayloadCodec {
                 periodKey = json.optString("periodKey", review.periodKey),
                 wins = json.optString("wins", ""),
                 misses = json.optString("misses", ""),
-                nextFocus = json.optString("nextFocus", "")
+                nextFocus = json.optString("nextFocus", ""),
+                energyScore = json.optNullableInt("energyScore"),
+                lesson = json.optString("lesson", "")
             )
         }.getOrDefault(review)
     }
@@ -654,5 +778,44 @@ object EncryptedPayloadCodec {
                 emoji = json.optString("emoji", cheer.emoji)
             )
         }.getOrDefault(cheer)
+    }
+
+    fun encryptPartnerInteraction(
+        circleId: String,
+        circleKey: ByteArray,
+        item: PartnerInteraction
+    ): String {
+        val json = JSONObject()
+            .put("senderName", item.senderName)
+            .put("recipientName", item.recipientName)
+            .put("kind", item.kind)
+            .put("templateId", item.templateId)
+            .put("promptText", item.promptText)
+            .put("replyCode", item.replyCode)
+            .put("replyText", item.replyText)
+            .put("status", item.status)
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "interaction"))
+    }
+
+    fun decryptPartnerInteraction(
+        circleId: String,
+        circleKey: ByteArray?,
+        item: PartnerInteraction
+    ): PartnerInteraction {
+        val raw = item.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return item
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "interaction")))
+            item.copy(
+                senderName = json.optString("senderName", item.senderName),
+                recipientName = json.optString("recipientName", item.recipientName),
+                kind = json.optString("kind", item.kind),
+                templateId = json.optString("templateId", item.templateId),
+                promptText = json.optString("promptText", item.promptText),
+                replyCode = json.optString("replyCode", item.replyCode),
+                replyText = json.optString("replyText", item.replyText),
+                status = json.optString("status", item.status)
+            )
+        }.getOrDefault(item)
     }
 }

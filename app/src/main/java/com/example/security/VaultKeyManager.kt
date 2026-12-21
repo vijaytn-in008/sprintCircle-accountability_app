@@ -397,7 +397,9 @@ class VaultKeyManager private constructor(private val appContext: Context) {
                         localVer = myEnvVer
                     }
                 }.onFailure {
-                    Log.w(TAG, "Could not unwrap keyEnvelope for $circleId: ${it.message}")
+                    Log.w(TAG, "Could not unwrap keyEnvelope for $circleId; removing stale envelope so peers can re-seal: ${it.message}")
+                    // Delete stale envelope encrypted for an older device keypair so an active member re-seals for our current key.
+                    runCatching { envelopesRef.document(uid).delete().await() }
                 }
             }
         }

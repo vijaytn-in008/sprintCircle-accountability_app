@@ -44,8 +44,11 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 import java.security.SecureRandom
 import java.util.Date
@@ -76,6 +79,32 @@ class SprintCircleRepository(context: Context) {
 
     private val secureRandom = SecureRandom()
     val vaultManager: VaultKeyManager = VaultKeyManager.getInstance(context)
+
+    /**
+     * Retries Firestore SnapshotListeners that hit transient PERMISSION_DENIED during
+     * circle creation, invite join, or admin approval batch commits before settling on fallback.
+     */
+    private fun <T> Flow<T>.retryOnTransientPermissionDenied(
+        label: String,
+        fallbackValue: T? = null
+    ): Flow<T> = this
+        .retryWhen { cause, attempt ->
+            val permDenied = cause is FirebaseFirestoreException &&
+                cause.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            if (permDenied && attempt < 4) {
+                Log.d(TAG, "$label transient PERMISSION_DENIED; retrying (${attempt + 1}/4)")
+                delay(1_200L * (attempt + 1))
+                true
+            } else {
+                false
+            }
+        }
+        .catch { err ->
+            Log.w(TAG, "$label error: ${err.message}")
+            if (fallbackValue != null) {
+                emit(fallbackValue)
+            }
+        }
 
     val currentUser: FirebaseUser?
         get() = auth.currentUser
@@ -352,7 +381,11 @@ class SprintCircleRepository(context: Context) {
             .collection("keyEnvelopes").document(uid)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
-                    Log.w(TAG, "observeMyCircleKeyEnvelope($circleId) error: ${error.message}")
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        close(error)
+                    } else {
+                        Log.w(TAG, "observeMyCircleKeyEnvelope($circleId) error: ${error.message}")
+                    }
                     return@addSnapshotListener
                 }
                 val hasEnvelope = snap != null && snap.exists() &&
@@ -364,7 +397,7 @@ class SprintCircleRepository(context: Context) {
                 trySend(CircleEnvelopeSnapshot(exists = hasEnvelope, version = version))
             }
         awaitClose { reg.remove() }
-    }
+    }.retryOnTransientPermissionDenied("observeMyCircleKeyEnvelope($circleId)")
 
     // =========================================================================
     // 2. PERSONAL SPRINTS, HABITS & DAYS (users/{uid}/sprints/...)
@@ -819,7 +852,12 @@ class SprintCircleRepository(context: Context) {
             doneHabitIds = day.doneHabitIds.distinct().take(100),
             freshness = day.freshness?.coerceIn(1, 10),
             dayRating = day.dayRating?.coerceIn(1, 10),
-            win = day.win.take(300)
+            win = day.win.take(300),
+            moodTag = day.moodTag.take(40),
+            focusMinutes = day.focusMinutes?.coerceIn(0, 720),
+            sleepHours = day.sleepHours?.coerceIn(0.0, 24.0),
+            blocker = day.blocker.take(200),
+            tomorrowFocus = day.tomorrowFocus.take(200)
         )
         val enc = EncryptedPayloadCodec.encryptPersonalDay(uid, vk, cleanDay)
         val payload = mapOf<String, Any>(
@@ -1142,7 +1180,11 @@ class SprintCircleRepository(context: Context) {
             .collection("members")
             .addSnapshotListener { snap, error ->
                 if (error != null) {
-                    Log.w(TAG, "observeCircleMembers error: ${error.message}")
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        close(error)
+                    } else {
+                        Log.w(TAG, "observeCircleMembers error: ${error.message}")
+                    }
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull {
@@ -1159,14 +1201,18 @@ class SprintCircleRepository(context: Context) {
                 trySend(list)
             }
         awaitClose { reg.remove() }
-    }
+    }.retryOnTransientPermissionDenied("observeCircleMembers($circleId)")
 
     fun observeJoinRequests(circleId: String): Flow<List<JoinRequest>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("joinRequests")
             .addSnapshotListener { snap, error ->
                 if (error != null) {
-                    Log.w(TAG, "observeJoinRequests error: ${error.message}")
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        close(error)
+                    } else {
+                        Log.w(TAG, "observeJoinRequests error: ${error.message}")
+                    }
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull {
@@ -1175,14 +1221,18 @@ class SprintCircleRepository(context: Context) {
                 trySend(list)
             }
         awaitClose { reg.remove() }
-    }
+    }.retryOnTransientPermissionDenied("observeJoinRequests($circleId)", emptyList())
 
     fun observeCircleInvites(circleId: String): Flow<List<CircleInvite>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("invites")
             .addSnapshotListener { snap, error ->
                 if (error != null) {
-                    Log.w(TAG, "observeCircleInvites error: ${error.message}")
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        close(error)
+                    } else {
+                        Log.w(TAG, "observeCircleInvites error: ${error.message}")
+                    }
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull {
@@ -1191,7 +1241,7 @@ class SprintCircleRepository(context: Context) {
                 trySend(list)
             }
         awaitClose { reg.remove() }
-    }
+    }.retryOnTransientPermissionDenied("observeCircleInvites($circleId)", emptyList())
 
     suspend fun fetchLiveInviteUses(codes: List<String>): Map<String, CircleInvite> {
         val result = mutableMapOf<String, CircleInvite>()
@@ -1806,6 +1856,11 @@ class SprintCircleRepository(context: Context) {
                 runCatching { it.reference.delete().await() }
             }
         }
+        runCatching {
+            circleRef.collection("interactions").get().await().documents.forEach {
+                runCatching { it.reference.delete().await() }
+            }
+        }
 
         // 5. Delete the circle document itself
         try {
@@ -1824,8 +1879,12 @@ class SprintCircleRepository(context: Context) {
             .collection("settings").document("defaultSprint")
             .addSnapshotListener { snap, error ->
                 if (error != null) {
-                    Log.w(TAG, "observeCircleDefaultSprint error: ${error.message}")
-                    trySend(null)
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        close(error)
+                    } else {
+                        Log.w(TAG, "observeCircleDefaultSprint error: ${error.message}")
+                        trySend(null)
+                    }
                     return@addSnapshotListener
                 }
                 val uid = auth.currentUser?.uid.orEmpty()
@@ -1839,7 +1898,7 @@ class SprintCircleRepository(context: Context) {
                 trySend(tpl)
             }
         awaitClose { reg.remove() }
-    }
+    }.retryOnTransientPermissionDenied("observeCircleDefaultSprint($circleId)", null)
 
     suspend fun getCircleDefaultSprintOnce(circleId: String): CircleDefaultSprint? {
         return runCatching {
@@ -2046,7 +2105,15 @@ class SprintCircleRepository(context: Context) {
         var hasWrites = false
         daysByDate.forEach { (date, day) ->
             if (date !in sprintDates) return@forEach
-            if (day.freshness == null && day.dayRating == null && day.win.isBlank()) return@forEach
+            val hasAnyReflection = day.freshness != null ||
+                day.dayRating != null ||
+                day.win.isNotBlank() ||
+                day.moodTag.isNotBlank() ||
+                day.focusMinutes != null ||
+                day.sleepHours != null ||
+                day.blocker.isNotBlank() ||
+                day.tomorrowFocus.isNotBlank()
+            if (!hasAnyReflection) return@forEach
             val refDoc = pubRef.collection("reflections").document(date)
             val refModel = PublishedReflection(
                 id = date,
@@ -2054,7 +2121,12 @@ class SprintCircleRepository(context: Context) {
                 date = date,
                 freshness = day.freshness?.coerceIn(1, 10),
                 dayRating = day.dayRating?.coerceIn(1, 10),
-                win = day.win.take(300)
+                win = day.win.take(300),
+                moodTag = day.moodTag.take(40),
+                focusMinutes = day.focusMinutes?.coerceIn(0, 720),
+                sleepHours = day.sleepHours?.coerceIn(0.0, 24.0),
+                blocker = day.blocker.take(200),
+                tomorrowFocus = day.tomorrowFocus.take(200)
             )
             val enc = EncryptedPayloadCodec.encryptPublishedReflection(circleId, cKey, refModel)
             val payload = mapOf<String, Any>(
@@ -2114,7 +2186,11 @@ class SprintCircleRepository(context: Context) {
             .collection("published").document(peerUid)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
-                    trySend(null)
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        close(error)
+                    } else {
+                        trySend(null)
+                    }
                     return@addSnapshotListener
                 }
                 val uid = auth.currentUser?.uid.orEmpty()
@@ -2126,7 +2202,7 @@ class SprintCircleRepository(context: Context) {
                 trySend(summary)
             }
         awaitClose { reg.remove() }
-    }
+    }.retryOnTransientPermissionDenied("observePeerPublishedSummary($circleId:$peerUid)", null)
 
     fun observePeerPublishedDays(circleId: String, peerUid: String): Flow<Map<String, PublishedDay>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
@@ -2134,7 +2210,11 @@ class SprintCircleRepository(context: Context) {
             .collection("days")
             .addSnapshotListener { snap, error ->
                 if (error != null) {
-                    trySend(emptyMap())
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        close(error)
+                    } else {
+                        trySend(emptyMap())
+                    }
                     return@addSnapshotListener
                 }
                 val uid = auth.currentUser?.uid.orEmpty()
@@ -2147,7 +2227,7 @@ class SprintCircleRepository(context: Context) {
                 trySend(map)
             }
         awaitClose { reg.remove() }
-    }
+    }.retryOnTransientPermissionDenied("observePeerPublishedDays($circleId:$peerUid)", emptyMap())
 
     fun observePeerPublishedReflections(circleId: String, peerUid: String): Flow<Map<String, PublishedReflection>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
@@ -2155,7 +2235,11 @@ class SprintCircleRepository(context: Context) {
             .collection("reflections")
             .addSnapshotListener { snap, error ->
                 if (error != null) {
-                    trySend(emptyMap())
+                    if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        close(error)
+                    } else {
+                        trySend(emptyMap())
+                    }
                     return@addSnapshotListener
                 }
                 val uid = auth.currentUser?.uid.orEmpty()
@@ -2168,7 +2252,7 @@ class SprintCircleRepository(context: Context) {
                 trySend(map)
             }
         awaitClose { reg.remove() }
-    }
+    }.retryOnTransientPermissionDenied("observePeerPublishedReflections($circleId:$peerUid)", emptyMap())
 
     // =========================================================================
     // 6. FULL ACCOUNT & DATA DELETION (handles owned circles transfer-or-delete)

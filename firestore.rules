@@ -93,6 +93,13 @@ service cloud.firestore {
       );
     }
 
+    function memberSharesTasksWith(memberData, targetUid) {
+      return ('shareTasks' in memberData) && (
+        memberData.shareTasks == 'ALL' ||
+        (memberData.shareTasks == 'SELECTED' && ('shareTasksWith' in memberData) && targetUid in memberData.shareTasksWith)
+      );
+    }
+
     function memberSharesScheduleWith(memberData, targetUid) {
       return ('shareSchedule' in memberData) && memberData.shareSchedule != 'NONE' &&
         ('shareScheduleAudience' in memberData) && (
@@ -145,6 +152,18 @@ service cloud.firestore {
           isCircleMember(cid, ownerUid) &&
           memberSharesReviewsWith(getMemberData(cid, ownerUid), request.auth.uid) &&
           memberSharesReviewsWith(getMemberData(cid, request.auth.uid), ownerUid)
+        )
+      );
+    }
+
+    function canReadPublishedTasks(cid, ownerUid) {
+      return isSignedIn() && (
+        (request.auth.uid == ownerUid && isCircleMember(cid, ownerUid)) ||
+        (
+          isCircleMember(cid, request.auth.uid) &&
+          isCircleMember(cid, ownerUid) &&
+          memberSharesTasksWith(getMemberData(cid, ownerUid), request.auth.uid) &&
+          memberSharesTasksWith(getMemberData(cid, request.auth.uid), ownerUid)
         )
       );
     }
@@ -263,7 +282,7 @@ service cloud.firestore {
         data.target is string && data.target.size() <= 40 &&
         data.order is int && data.order >= 0 && data.order <= 10000 &&
         data.archived is bool &&
-        (data.privacy == 'SHARED' || data.privacy == 'MASKED' || data.privacy == 'PRIVATE') &&
+        (data.privacy == 'SHARED' || data.privacy == 'SELECTED' || data.privacy == 'MASKED' || data.privacy == 'PRIVATE') &&
         (!('sharedLocked' in data) || (data.sharedLocked is bool && (!data.sharedLocked || data.privacy == 'SHARED'))) &&
         isValidOptionalEnc(data) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -302,6 +321,44 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         (!('dueDate' in data) || data.dueDate == null || data.dueDate == '' || isValidIsoDate(data.dueDate)) &&
         data.done is bool &&
+        isValidOptionalEnc(data) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublishedTodo(data, ownerUid) {
+      return data.keys().hasAll(['ownerUid', 'title', 'done', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'title', 'dueDate', 'done', 'enc', 'updatedAt']) &&
+        data.ownerUid == ownerUid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('dueDate' in data) || data.dueDate == null || data.dueDate == '' || isValidIsoDate(data.dueDate)) &&
+        data.done is bool &&
+        isValidOptionalEnc(data) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPartnerInteraction(data, cid) {
+      return data.keys().hasAll([
+          'circleId', 'senderUid', 'senderName', 'recipientUid', 'recipientName',
+          'kind', 'templateId', 'promptText', 'replyCode', 'replyText', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'circleId', 'senderUid', 'senderName', 'recipientUid', 'recipientName',
+          'kind', 'templateId', 'promptText', 'replyCode', 'replyText', 'status',
+          'enc', 'createdAt', 'updatedAt'
+        ]) &&
+        data.circleId == cid &&
+        isValidId(data.senderUid) &&
+        isValidId(data.recipientUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 60 &&
+        (data.kind == 'NUDGE' || data.kind == 'QUESTION') &&
+        data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 40 &&
+        data.promptText is string && data.promptText.size() >= 1 && data.promptText.size() <= 160 &&
+        data.replyCode is string && data.replyCode.size() <= 40 &&
+        data.replyText is string && data.replyText.size() <= 120 &&
+        (data.status == 'SENT' || data.status == 'ANSWERED' || data.status == 'DISMISSED') &&
         isValidOptionalEnc(data) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -481,6 +538,7 @@ service cloud.firestore {
           'uid', 'displayName', 'photoUrl', 'avatarColor', 'role', 'sharingConfigured',
           'shareProgress', 'shareProgressWith', 'shareReflections', 'shareReflectionsWith',
           'shareGoals', 'shareGoalsWith', 'shareReviews', 'shareReviewsWith',
+          'shareTasks', 'shareTasksWith',
           'shareSchedule', 'shareScheduleAudience', 'shareScheduleWith', 'leaderboardOptIn',
           'e2eePublicKey', 'joinedAt', 'updatedAt'
         ]) &&
@@ -500,6 +558,8 @@ service cloud.firestore {
         (!('shareGoalsWith' in data) || (data.shareGoalsWith is list && data.shareGoalsWith.size() <= 50)) &&
         (!('shareReviews' in data) || isValidShareMode(data.shareReviews)) &&
         (!('shareReviewsWith' in data) || (data.shareReviewsWith is list && data.shareReviewsWith.size() <= 50)) &&
+        (!('shareTasks' in data) || isValidShareMode(data.shareTasks)) &&
+        (!('shareTasksWith' in data) || (data.shareTasksWith is list && data.shareTasksWith.size() <= 50)) &&
         (!('shareSchedule' in data) || isValidScheduleMode(data.shareSchedule)) &&
         (!('shareScheduleAudience' in data) || isValidShareMode(data.shareScheduleAudience)) &&
         (!('shareScheduleWith' in data) || (data.shareScheduleWith is list && data.shareScheduleWith.size() <= 50)) &&
@@ -838,6 +898,7 @@ service cloud.firestore {
                 'displayName', 'photoUrl', 'avatarColor', 'sharingConfigured',
                 'shareProgress', 'shareProgressWith', 'shareReflections', 'shareReflectionsWith',
                 'shareGoals', 'shareGoalsWith', 'shareReviews', 'shareReviewsWith',
+                'shareTasks', 'shareTasksWith',
                 'shareSchedule', 'shareScheduleAudience', 'shareScheduleWith', 'leaderboardOptIn',
                 'e2eePublicKey', 'updatedAt'
               ])
@@ -952,6 +1013,44 @@ service cloud.firestore {
           (request.auth.uid == existing().createdBy || isCircleAdminOrOwner(cid));
       }
 
+      // --- 3B-3b. PARTNER PRESET NUDGES & QUICK Q&A INTERACTIONS (E2EE) ---
+      match /interactions/{interactionId} {
+        allow get, list: if isSignedIn() && isValidId(cid) &&
+          isCircleMember(cid, request.auth.uid) &&
+          (resource.data.senderUid == request.auth.uid || resource.data.recipientUid == request.auth.uid);
+
+        allow create: if isSignedIn() && isValidId(cid) && isValidId(interactionId) &&
+          isValidPartnerInteraction(incoming(), cid) &&
+          request.auth.uid == incoming().senderUid &&
+          incoming().senderUid != incoming().recipientUid &&
+          isCircleMember(cid, incoming().senderUid) &&
+          isCircleMember(cid, incoming().recipientUid) &&
+          incoming().status == 'SENT' &&
+          incoming().replyCode == '' &&
+          incoming().replyText == '';
+
+        allow update: if isSignedIn() && isValidId(cid) && isValidId(interactionId) &&
+          isCircleMember(cid, request.auth.uid) &&
+          isValidPartnerInteraction(incoming(), cid) &&
+          request.auth.uid == existing().recipientUid &&
+          incoming().circleId == existing().circleId &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().recipientUid == existing().recipientUid &&
+          incoming().kind == existing().kind &&
+          incoming().templateId == existing().templateId &&
+          incoming().createdAt == existing().createdAt &&
+          (incoming().status == 'ANSWERED' || incoming().status == 'DISMISSED') &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['replyCode', 'replyText', 'status', 'enc', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(cid) &&
+          isCircleMember(cid, request.auth.uid) &&
+          (
+            request.auth.uid == existing().senderUid ||
+            request.auth.uid == existing().recipientUid ||
+            isCircleAdminOrOwner(cid)
+          );
+      }
+
       // --- 3B-4. EXPLICIT SCREEN TIME CONSENT GRANTS (Prompt 3) ---
       match /screenTimeGrants/{grantId} {
         allow get: if isSignedIn() && isValidId(cid) &&
@@ -1060,6 +1159,16 @@ service cloud.firestore {
             request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
             isValidPublishedReflection(incoming(), ownerUid, dateId);
           allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+        }
+
+        // Published View-Only Personal Tasks (mutual sharing on shareTasks; peers cannot edit/tick)
+        match /todos/{todoId} {
+          allow get, list: if isValidId(cid) && isValidId(ownerUid) && canReadPublishedTasks(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidId(todoId) &&
+            request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            isValidPublishedTodo(incoming(), ownerUid);
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidId(todoId) &&
             (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
         }
 

@@ -85,6 +85,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.credentials.CredentialManager
 import com.example.data.model.ScheduleShareMode
 import com.example.data.model.ShareMode
+import com.example.data.model.SprintDateUtils
 import com.example.firebase.configureAppCheck
 import com.example.ui.ai.AiHabitCreatorScreen
 import com.example.ui.auth.SplashLoadingScreen
@@ -584,7 +585,9 @@ private fun SprintCircleAppRoot(
                                                 onOpenCircleTab = {
                                                     activeSecondary = null
                                                     currentTab = HomeTab.CIRCLES
-                                                }
+                                                },
+                                                onSendPartnerNudge = extViewModel::sendPartnerNudge,
+                                                onSendPartnerQuestion = extViewModel::sendPartnerQuestion
                                             )
 
                                             SecondaryScreen.SCREEN_TIME -> ScreenTimeScreen(
@@ -646,7 +649,9 @@ private fun SprintCircleAppRoot(
                                                     onSetHabitPrivacy = viewModel::setHabitPrivacy,
                                                     onArchiveHabit = { habitId -> viewModel.archiveHabit(habitId, true) },
                                                     onDeleteHabit = viewModel::deleteHabit,
-                                                    onSaveReflection = { f, r, w -> viewModel.saveDayReflection(f, r, w) },
+                                                    onSaveReflection = { f, r, w, mood, focusMins, sleepHrs, blocker, tomorrow ->
+                                                        viewModel.saveDayReflection(f, r, w, mood, focusMins, sleepHrs, blocker, tomorrow)
+                                                    },
                                                     onDismissFirstRunHint = viewModel::dismissFirstRunHint,
                                                     onDismissPartnerHint = viewModel::dismissPartnerHint,
                                                     onGoToCircleInvite = { currentTab = HomeTab.CIRCLES },
@@ -655,7 +660,15 @@ private fun SprintCircleAppRoot(
                                                     onOpenSprintAnalytics = { openSprintAnalytics(null) },
                                                     onOpenScreenTime = { activeSecondary = SecondaryScreen.SCREEN_TIME },
                                                     onOpenProfile = { currentTab = HomeTab.PROFILE },
-                                                    circleMemberOptions = circleMemberOptions
+                                                    circleMemberOptions = circleMemberOptions,
+                                                    incomingInteractions = extState.allIncomingActiveInteractions,
+                                                    circleNameById = state.circles.associate { it.id to it.name },
+                                                    goalsDueSoon = extState.personalGoals.filter {
+                                                        it.isInReminderWindow(SprintDateUtils.todayIso())
+                                                    },
+                                                    onReplyInteraction = extViewModel::replyToPartnerInteraction,
+                                                    onDismissInteraction = extViewModel::dismissPartnerInteraction,
+                                                    onOpenGoals = { currentTab = HomeTab.GOALS }
                                                 )
 
                                                 HomeTab.PLAN -> PlanScreen(
@@ -665,17 +678,38 @@ private fun SprintCircleAppRoot(
                                                     membersByCircle = state.membersByCircle,
                                                     personalTodos = extState.personalTodos,
                                                     circleTodosByCircle = extState.circleTodosByCircle,
+                                                    peerTodosInActiveCircle = extState.peerTodosInActiveCircle,
+                                                    personalGoals = extState.personalGoals,
                                                     personalSchedule = extState.personalSchedule,
                                                     peerScheduleInActiveCircle = extState.peerScheduleInActiveCircle,
                                                     onSelectCircle = viewModel::selectCircle,
                                                     onAddPersonalTodo = extViewModel::addPersonalTodo,
+                                                    onUpdatePersonalTodo = extViewModel::updatePersonalTodo,
                                                     onTogglePersonalTodo = extViewModel::togglePersonalTodo,
+                                                    onSetPersonalTodoVisibleToCircle = extViewModel::setPersonalTodoVisibleToCircle,
                                                     onDeletePersonalTodo = extViewModel::deletePersonalTodo,
                                                     onAddCircleTodo = extViewModel::addCircleTodo,
+                                                    onUpdateCircleTodo = extViewModel::updateCircleTodo,
                                                     onToggleCircleTodo = extViewModel::toggleCircleTodo,
                                                     onDeleteCircleTodo = extViewModel::deleteCircleTodo,
                                                     onAddScheduleEvent = extViewModel::addScheduleEvent,
+                                                    onUpdateScheduleEvent = extViewModel::updateScheduleEvent,
                                                     onDeleteScheduleEvent = extViewModel::deleteScheduleEvent,
+                                                    onUpdateTasksSharing = { cid, tasksMode, tasksWith ->
+                                                        val myMem = state.membersByCircle[cid]?.firstOrNull { it.memberUid() == profile.uid }
+                                                        extViewModel.updateExtendedSharing(
+                                                            circleId = cid,
+                                                            shareGoals = myMem?.goalsShareMode() ?: ShareMode.NONE,
+                                                            shareGoalsWith = myMem?.shareGoalsWith.orEmpty(),
+                                                            shareReviews = myMem?.reviewsShareMode() ?: ShareMode.NONE,
+                                                            shareReviewsWith = myMem?.shareReviewsWith.orEmpty(),
+                                                            shareTasks = tasksMode,
+                                                            shareTasksWith = tasksWith,
+                                                            shareSchedule = myMem?.scheduleShareMode() ?: ScheduleShareMode.NONE,
+                                                            shareScheduleAudience = myMem?.scheduleAudienceMode() ?: ShareMode.NONE,
+                                                            shareScheduleWith = myMem?.shareScheduleWith.orEmpty()
+                                                        )
+                                                    },
                                                     onUpdateScheduleSharing = { cid, mode, audience, withUids ->
                                                         val myMem = state.membersByCircle[cid]?.firstOrNull { it.memberUid() == profile.uid }
                                                         extViewModel.updateExtendedSharing(
@@ -684,11 +718,15 @@ private fun SprintCircleAppRoot(
                                                             shareGoalsWith = myMem?.shareGoalsWith.orEmpty(),
                                                             shareReviews = myMem?.reviewsShareMode() ?: ShareMode.NONE,
                                                             shareReviewsWith = myMem?.shareReviewsWith.orEmpty(),
+                                                            shareTasks = myMem?.tasksShareMode() ?: ShareMode.NONE,
+                                                            shareTasksWith = myMem?.shareTasksWith.orEmpty(),
                                                             shareSchedule = mode,
                                                             shareScheduleAudience = audience,
                                                             shareScheduleWith = withUids
                                                         )
-                                                    }
+                                                    },
+                                                    onSendPartnerNudge = extViewModel::sendPartnerNudge,
+                                                    onSendPartnerQuestion = extViewModel::sendPartnerQuestion
                                                 )
 
                                                 HomeTab.GOALS -> GoalsScreen(
@@ -698,12 +736,17 @@ private fun SprintCircleAppRoot(
                                                     activeCircleMembers = state.activeCircleMembers,
                                                     personalGoals = extState.personalGoals,
                                                     personalReviews = extState.personalReviews,
+                                                    personalTodos = extState.personalTodos,
+                                                    personalSchedule = extState.personalSchedule,
                                                     peerGoalsInActiveCircle = extState.peerGoalsInActiveCircle,
                                                     peerReviewsInActiveCircle = extState.peerReviewsInActiveCircle,
                                                     onSelectCircle = viewModel::selectCircle,
                                                     onAddGoal = extViewModel::addGoal,
+                                                    onUpdateGoal = extViewModel::updateGoal,
+                                                    onToggleGoalMilestone = extViewModel::toggleGoalMilestone,
                                                     onUpdateGoalProgress = extViewModel::updateGoalProgress,
                                                     onDeleteGoal = extViewModel::deleteGoal,
+                                                    onScheduleTimeForGoal = extViewModel::addScheduleEvent,
                                                     onSavePeriodReview = extViewModel::savePeriodReview,
                                                     onUpdateGoalsAndReviewsSharing = { cid, gm, gw, rm, rw ->
                                                         val myMem = state.membersByCircle[cid]?.firstOrNull { it.memberUid() == profile.uid }
@@ -713,6 +756,8 @@ private fun SprintCircleAppRoot(
                                                             shareGoalsWith = gw,
                                                             shareReviews = rm,
                                                             shareReviewsWith = rw,
+                                                            shareTasks = myMem?.tasksShareMode() ?: ShareMode.NONE,
+                                                            shareTasksWith = myMem?.shareTasksWith.orEmpty(),
                                                             shareSchedule = myMem?.scheduleShareMode() ?: ScheduleShareMode.NONE,
                                                             shareScheduleAudience = myMem?.scheduleAudienceMode() ?: ShareMode.NONE,
                                                             shareScheduleWith = myMem?.shareScheduleWith.orEmpty()
@@ -776,7 +821,13 @@ private fun SprintCircleAppRoot(
                                                     onRetryKeySync = viewModel::retryCircleKeySync,
                                                     latestReleaseUrl = state.latestReleaseUrl,
                                                     isGuest = state.isGuest,
-                                                    onConnectGoogleAccount = connectGoogleFromGuest
+                                                    onConnectGoogleAccount = connectGoogleFromGuest,
+                                                    incomingInteractions = state.activeCircle?.let { extState.incomingInteractionsByCircle[it.id] }.orEmpty(),
+                                                    sentInteractionsInActiveCircle = state.activeCircle?.let { extState.sentInteractionsByCircle[it.id] }.orEmpty(),
+                                                    onSendPartnerNudge = extViewModel::sendPartnerNudge,
+                                                    onSendPartnerQuestion = extViewModel::sendPartnerQuestion,
+                                                    onReplyInteraction = extViewModel::replyToPartnerInteraction,
+                                                    onDismissInteraction = extViewModel::dismissPartnerInteraction
                                                 )
 
                                                 HomeTab.PROFILE -> SettingsScreen(

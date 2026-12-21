@@ -64,8 +64,24 @@ data class PersonalTodo(
     val title: String = "",
     val dueDate: String? = null,
     val done: Boolean = false,
+    val visibleToCircle: Boolean = false,
+    val category: String = "",
+    val linkedGoalId: String = "",
     val enc: String? = null,
     val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PublishedTodo(
+    @DocumentId val id: String = "",
+    val ownerUid: String = "",
+    val title: String = "",
+    val dueDate: String? = null,
+    val done: Boolean = false,
+    val category: String = "",
+    val enc: String? = null,
     val updatedAt: Timestamp? = null
 )
 
@@ -80,6 +96,7 @@ data class CircleTodo(
     val dueDate: String? = null,
     val done: Boolean = false,
     val updatedBy: String = "",
+    val category: String = "",
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -94,6 +111,9 @@ data class ScheduleEvent(
     val startMinute: Int = 9 * 60,
     val endMinute: Int = 10 * 60,
     val notes: String = "",
+    val category: String = "",
+    val linkedTodoId: String = "",
+    val linkedGoalId: String = "",
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -110,8 +130,17 @@ data class PublishedScheduleEvent(
     val endMinute: Int = 10 * 60,
     val notes: String = "",
     val busyOnly: Boolean = true,
+    val category: String = "",
     val enc: String? = null,
     val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GoalMilestone(
+    val id: String = "",
+    val title: String = "",
+    val done: Boolean = false
 )
 
 @Keep
@@ -122,11 +151,36 @@ data class PersonalGoal(
     val periodType: String = GoalPeriodType.WEEKLY.name,
     val periodKey: String = PeriodUtils.currentWeekKey(),
     val progress: Int = 0,
+    val category: String = "",
+    val description: String = "",
+    val dueDate: String? = null,
+    val reminderDaysBefore: Int = 3,
+    val actionStep: String = "",
+    val milestones: List<GoalMilestone> = emptyList(),
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
     fun type(): GoalPeriodType = GoalPeriodType.fromRaw(periodType)
+
+    fun effectiveProgress(): Int = if (milestones.isNotEmpty()) {
+        val doneCount = milestones.count { it.done }
+        ((doneCount * 100.0) / milestones.size.toDouble()).toInt().coerceIn(0, 100)
+    } else {
+        progress.coerceIn(0, 100)
+    }
+
+    fun daysUntilDue(todayIso: String = SprintDateUtils.todayIso()): Int? {
+        val due = dueDate?.let { SprintDateUtils.parseOrNull(it) } ?: return null
+        val today = SprintDateUtils.parseOrNull(todayIso) ?: LocalDate.now()
+        return java.time.temporal.ChronoUnit.DAYS.between(today, due).toInt()
+    }
+
+    fun isInReminderWindow(todayIso: String = SprintDateUtils.todayIso()): Boolean {
+        if (effectiveProgress() >= 100) return false
+        val daysLeft = daysUntilDue(todayIso) ?: return false
+        return daysLeft in 0..reminderDaysBefore.coerceIn(0, 14)
+    }
 }
 
 @Keep
@@ -138,10 +192,29 @@ data class PublishedGoal(
     val periodType: String = GoalPeriodType.WEEKLY.name,
     val periodKey: String = "",
     val progress: Int = 0,
+    val category: String = "",
+    val description: String = "",
+    val dueDate: String? = null,
+    val reminderDaysBefore: Int = 3,
+    val actionStep: String = "",
+    val milestones: List<GoalMilestone> = emptyList(),
     val enc: String? = null,
     val updatedAt: Timestamp? = null
 ) {
     fun type(): GoalPeriodType = GoalPeriodType.fromRaw(periodType)
+
+    fun effectiveProgress(): Int = if (milestones.isNotEmpty()) {
+        val doneCount = milestones.count { it.done }
+        ((doneCount * 100.0) / milestones.size.toDouble()).toInt().coerceIn(0, 100)
+    } else {
+        progress.coerceIn(0, 100)
+    }
+
+    fun daysUntilDue(todayIso: String = SprintDateUtils.todayIso()): Int? {
+        val due = dueDate?.let { SprintDateUtils.parseOrNull(it) } ?: return null
+        val today = SprintDateUtils.parseOrNull(todayIso) ?: LocalDate.now()
+        return java.time.temporal.ChronoUnit.DAYS.between(today, due).toInt()
+    }
 }
 
 @Keep
@@ -153,6 +226,8 @@ data class PeriodReview(
     val wins: String = "",
     val misses: String = "",
     val nextFocus: String = "",
+    val energyScore: Int? = null,
+    val lesson: String = "",
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -170,6 +245,8 @@ data class PublishedReview(
     val wins: String = "",
     val misses: String = "",
     val nextFocus: String = "",
+    val energyScore: Int? = null,
+    val lesson: String = "",
     val enc: String? = null,
     val updatedAt: Timestamp? = null
 ) {
@@ -286,10 +363,181 @@ data class LeaderboardEntry(
 )
 
 // =============================================================================
+// PARTNER PRESET NUDGES & STRUCTURED QUICK Q&A (NO FREEFORM CHAT)
+// =============================================================================
+
+enum class PartnerInteractionKind {
+    NUDGE,
+    QUESTION;
+
+    companion object {
+        fun fromRaw(raw: String?): PartnerInteractionKind =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NUDGE
+    }
+}
+
+enum class PartnerInteractionStatus {
+    SENT,
+    ANSWERED,
+    DISMISSED;
+
+    companion object {
+        fun fromRaw(raw: String?): PartnerInteractionStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SENT
+    }
+}
+
+data class PartnerNudgePreset(
+    val id: String,
+    val emoji: String,
+    val label: String,
+    val message: String
+)
+
+data class PartnerReplyOption(
+    val code: String,
+    val label: String
+)
+
+data class PartnerQuestionPreset(
+    val id: String,
+    val emoji: String,
+    val question: String,
+    val options: List<PartnerReplyOption>
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PartnerInteraction(
+    @DocumentId val id: String = "",
+    val circleId: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val recipientUid: String = "",
+    val recipientName: String = "",
+    val kind: String = PartnerInteractionKind.NUDGE.name,
+    val templateId: String = "",
+    val promptText: String = "",
+    val replyCode: String = "",
+    val replyText: String = "",
+    val status: String = PartnerInteractionStatus.SENT.name,
+    val enc: String? = null,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    fun interactionKind(): PartnerInteractionKind = PartnerInteractionKind.fromRaw(kind)
+    fun interactionStatus(): PartnerInteractionStatus = PartnerInteractionStatus.fromRaw(status)
+}
+
+object AccountabilityPresets {
+    val MOOD_TAGS = listOf(
+        "LOCKED_IN" to "🎯 Locked In",
+        "ENERGIZED" to "⚡ Energized",
+        "STEADY" to "🌿 Steady",
+        "TIRED" to "😴 Tired",
+        "STRESSED" to "🌀 Stressed"
+    )
+
+    val BLOCKER_TAGS = listOf(
+        "NONE" to "Smooth day",
+        "DISTRACTIONS" to "Distractions",
+        "LOW_SLEEP" to "Low sleep",
+        "OVERBOOKED" to "Overbooked",
+        "LOW_ENERGY" to "Low energy"
+    )
+
+    val NUDGES = listOf(
+        PartnerNudgePreset("nudge_sprint", "🚀", "Start sprint", "Time to start your sprint check-in!"),
+        PartnerNudgePreset("nudge_task", "✅", "Start task", "Ready to tackle your top task today?"),
+        PartnerNudgePreset("nudge_streak", "🔥", "Keep streak", "Keep your streak alive — one small habit counts!"),
+        PartnerNudgePreset("nudge_focus", "⏱️", "Focus push", "25-minute focus block — let's lock in!"),
+        PartnerNudgePreset("nudge_goal", "🎯", "Goal step", "Take one small step toward your goal today!")
+    )
+
+    val QUESTIONS = listOf(
+        PartnerQuestionPreset(
+            id = "q_started_task",
+            emoji = "📋",
+            question = "Did you start today's top task?",
+            options = listOf(
+                PartnerReplyOption("starting", "Starting now"),
+                PartnerReplyOption("progress", "In progress"),
+                PartnerReplyOption("done", "Already done ✅"),
+                PartnerReplyOption("push", "Need a push 💪")
+            )
+        ),
+        PartnerQuestionPreset(
+            id = "q_energy",
+            emoji = "⚡",
+            question = "How's your energy & focus right now?",
+            options = listOf(
+                PartnerReplyOption("locked_in", "Locked in 🎯"),
+                PartnerReplyOption("steady", "Steady 👍"),
+                PartnerReplyOption("low", "Low energy 😴"),
+                PartnerReplyOption("busy", "Swamped 😅")
+            )
+        ),
+        PartnerQuestionPreset(
+            id = "q_sprint_plan",
+            emoji = "🏃",
+            question = "What are you tackling next?",
+            options = listOf(
+                PartnerReplyOption("habits", "Daily habits"),
+                PartnerReplyOption("tasks", "To-do tasks"),
+                PartnerReplyOption("goal", "Goal milestone"),
+                PartnerReplyOption("deep_work", "Deep work block")
+            )
+        ),
+        PartnerQuestionPreset(
+            id = "q_checkin_later",
+            emoji = "🤝",
+            question = "Want an accountability check-in later?",
+            options = listOf(
+                PartnerReplyOption("yes_later", "Yes, ping me later"),
+                PartnerReplyOption("on_track", "All on track!"),
+                PartnerReplyOption("rest_day", "Taking a rest day")
+            )
+        )
+    )
+
+    val CATEGORIES = listOf(
+        "WORK" to "💼 Work",
+        "HEALTH" to "💪 Health",
+        "LEARNING" to "📚 Study",
+        "PERSONAL" to "🏡 Personal",
+        "FINANCE" to "💰 Finance",
+        "ERRANDS" to "📌 Errands"
+    )
+
+    fun categoryLabel(code: String): String =
+        CATEGORIES.firstOrNull { it.first == code }?.second ?: code
+
+    fun questionById(templateId: String): PartnerQuestionPreset? =
+        QUESTIONS.firstOrNull { it.id == templateId }
+
+    fun moodLabel(code: String): String =
+        MOOD_TAGS.firstOrNull { it.first == code }?.second ?: code
+}
+
+// =============================================================================
 // EXTENDED MUTUAL SHARING EVALUATORS & PERIOD UTILS
 // =============================================================================
 
 object ExtendedSharingEvaluator {
+    fun evaluateTasks(viewer: CircleMember, peer: CircleMember): MutualAccessResult {
+        if (viewer.memberUid() == peer.memberUid()) return MutualAccessResult(true, true, true, "Your own tasks")
+        val iShare = viewer.sharesTasksWith(peer.memberUid())
+        val theyShare = peer.sharesTasksWith(viewer.memberUid())
+        val name = peer.displayName.ifBlank { "This member" }
+        val reason = when {
+            iShare && theyShare -> "Mutual view-only tasks sharing is active."
+            !iShare && !theyShare -> "Neither of you is sharing personal tasks yet."
+            !iShare -> "Share your tasks (view-only) with $name to see theirs."
+            else -> "$name keeps their personal tasks private from you."
+        }
+        return MutualAccessResult(iShare && theyShare, iShare, theyShare, reason)
+    }
+
     fun evaluateGoals(viewer: CircleMember, peer: CircleMember): MutualAccessResult {
         if (viewer.memberUid() == peer.memberUid()) return MutualAccessResult(true, true, true, "Your own goals")
         val iShare = viewer.sharesGoalsWith(peer.memberUid())

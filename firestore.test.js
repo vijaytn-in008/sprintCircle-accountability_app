@@ -949,3 +949,105 @@ test("appConfig/androidUpdate: signed-in users can read; unauthenticated users a
   await assertFails(dbA.collection("appConfig").doc("androidUpdate").delete());
 });
 
+test("SELECTED habit privacy, view-only published/todos, and private partner interactions enforce rules", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = pastTime();
+    await db.collection("circles").doc(CIRCLE_1).set({
+      name: "Mutual Circle",
+      ownerUid: USER_A,
+      adminUids: [USER_A],
+      memberUids: [USER_A, USER_B, USER_C],
+      requireApproval: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("circles").doc(CIRCLE_1).collection("members").doc(USER_A).set(
+      memberDoc(USER_A, "OWNER", { shareTasks: "ALL", shareTasksWith: [] })
+    );
+    await db.collection("circles").doc(CIRCLE_1).collection("members").doc(USER_B).set(
+      memberDoc(USER_B, "MEMBER", { shareTasks: "SELECTED", shareTasksWith: [USER_A] })
+    );
+    await db.collection("circles").doc(CIRCLE_1).collection("members").doc(USER_C).set(
+      memberDoc(USER_C, "MEMBER", { shareTasks: "NONE", shareTasksWith: [] })
+    );
+  });
+
+  const dbA = testEnv.authenticatedContext(USER_A).firestore();
+  const dbB = testEnv.authenticatedContext(USER_B).firestore();
+  const dbC = testEnv.authenticatedContext(USER_C).firestore();
+  const now = pastTime();
+
+  // 1. Personal habit with 'SELECTED' privacy is accepted
+  await assertSucceeds(
+    dbA.collection("users").doc(USER_A).collection("sprints").doc("s1").collection("habits").doc("h_sel").set({
+      name: "Study 1h",
+      type: "TO_PURSUE",
+      identity: "",
+      target: "",
+      order: 0,
+      archived: false,
+      privacy: "SELECTED",
+      visibleToUids: [USER_B],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2. View-only published tasks: A writes, mutual partner B reads, B cannot edit/delete, C blocked
+  await assertSucceeds(
+    dbA.collection("circles").doc(CIRCLE_1).collection("published").doc(USER_A).collection("todos").doc("t1").set({
+      ownerUid: USER_A,
+      done: false,
+      enc: "e2ee:v1:dGVzdA==:dG9kbw==",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    dbB.collection("circles").doc(CIRCLE_1).collection("published").doc(USER_A).collection("todos").doc("t1").get()
+  );
+  await assertFails(
+    dbB.collection("circles").doc(CIRCLE_1).collection("published").doc(USER_A).collection("todos").doc("t1").update({
+      done: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    dbC.collection("circles").doc(CIRCLE_1).collection("published").doc(USER_A).collection("todos").doc("t1").get()
+  );
+
+  // 3. Partner interactions: A sends to B; B reads and replies; C blocked; A cannot fake reply
+  await assertSucceeds(
+    dbA.collection("circles").doc(CIRCLE_1).collection("interactions").doc("int1").set({
+      circleId: CIRCLE_1,
+      senderUid: USER_A,
+      recipientUid: USER_B,
+      kind: "QUESTION",
+      presetId: "q_how_going",
+      status: "PENDING",
+      enc: "e2ee:v1:dGVzdA==:cXVlc3Rpb24=",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    dbB.collection("circles").doc(CIRCLE_1).collection("interactions").doc("int1").get()
+  );
+  await assertFails(
+    dbC.collection("circles").doc(CIRCLE_1).collection("interactions").doc("int1").get()
+  );
+  await assertFails(
+    dbA.collection("circles").doc(CIRCLE_1).collection("interactions").doc("int1").update({
+      status: "REPLIED",
+      enc: "e2ee:v1:dGVzdA==:ZmFrZQ==",
+      respondedAt: now,
+    })
+  );
+  await assertSucceeds(
+    dbB.collection("circles").doc(CIRCLE_1).collection("interactions").doc("int1").update({
+      status: "REPLIED",
+      enc: "e2ee:v1:dGVzdDI=:cmVwbHk=",
+      respondedAt: now,
+    })
+  );
+});
+

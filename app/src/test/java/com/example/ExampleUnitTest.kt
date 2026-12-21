@@ -148,4 +148,74 @@ class ExampleUnitTest {
         val insecureUrl = newer.copy(apkUrl = "http://github.com/insecure.apk")
         assertFalse(insecureUrl.hasNewerVersion(currentVersionCode = 1))
     }
+
+    @Test
+    fun personalGoal_progressAndDueReminderWindow_behaveCorrectly() {
+        val milestones = listOf(
+            com.example.data.model.GoalMilestone(id = "m1", title = "Draft outline", done = true),
+            com.example.data.model.GoalMilestone(id = "m2", title = "Review draft", done = false),
+            com.example.data.model.GoalMilestone(id = "m3", title = "Publish", done = false),
+            com.example.data.model.GoalMilestone(id = "m4", title = "Share link", done = true)
+        )
+        val goal = com.example.data.model.PersonalGoal(
+            id = "g1",
+            title = "Write essay",
+            periodType = com.example.data.model.GoalPeriodType.WEEKLY.name,
+            periodKey = "2026-W51",
+            progress = 10,
+            category = "LEARNING",
+            dueDate = "2026-12-23",
+            reminderDaysBefore = 3,
+            actionStep = "Write 200 words",
+            milestones = milestones
+        )
+
+        assertEquals(50, goal.effectiveProgress())
+        assertEquals(2, goal.daysUntilDue("2026-12-21"))
+        assertTrue(goal.isInReminderWindow("2026-12-21"))
+        assertTrue(goal.isInReminderWindow("2026-12-23"))
+        assertFalse(goal.isInReminderWindow("2026-12-19"))
+        assertEquals("📚 Study", com.example.data.model.AccountabilityPresets.categoryLabel(goal.category))
+
+        val doneGoal = goal.copy(
+            milestones = milestones.map { it.copy(done = true) }
+        )
+        assertEquals(100, doneGoal.effectiveProgress())
+        assertFalse(doneGoal.isInReminderWindow("2026-12-21"))
+    }
+
+    @Test
+    fun extendedSharingEvaluator_tasksAreStrictlyMutual() {
+        val aliceAll = com.example.data.model.CircleMember(uid = "alice", displayName = "Alice", shareTasks = "ALL")
+        val bobNone = com.example.data.model.CircleMember(uid = "bob", displayName = "Bob", shareTasks = "NONE")
+        val bobSelectedAlice = com.example.data.model.CircleMember(
+            uid = "bob",
+            displayName = "Bob",
+            shareTasks = "SELECTED",
+            shareTasksWith = listOf("alice")
+        )
+        val aliceSelectedBob = com.example.data.model.CircleMember(
+            uid = "alice",
+            displayName = "Alice",
+            shareTasks = "SELECTED",
+            shareTasksWith = listOf("bob")
+        )
+
+        assertFalse(com.example.data.model.ExtendedSharingEvaluator.evaluateTasks(aliceAll, bobNone).canView)
+        assertTrue(com.example.data.model.ExtendedSharingEvaluator.evaluateTasks(aliceAll, bobSelectedAlice).canView)
+        assertTrue(com.example.data.model.ExtendedSharingEvaluator.evaluateTasks(bobSelectedAlice, aliceSelectedBob).canView)
+    }
+
+    @Test
+    fun accountabilityPresets_questionsAlwaysHaveReplyOptions() {
+        assertTrue(com.example.data.model.AccountabilityPresets.NUDGES.isNotEmpty())
+        assertTrue(com.example.data.model.AccountabilityPresets.QUESTIONS.isNotEmpty())
+        com.example.data.model.AccountabilityPresets.QUESTIONS.forEach { q ->
+            assertTrue(q.question.isNotBlank())
+            assertTrue(q.options.size >= 2)
+        }
+        assertTrue(com.example.data.model.AccountabilityPresets.MOOD_TAGS.isNotEmpty())
+        assertTrue(com.example.data.model.AccountabilityPresets.BLOCKER_TAGS.isNotEmpty())
+        assertTrue(com.example.data.model.AccountabilityPresets.CATEGORIES.isNotEmpty())
+    }
 }

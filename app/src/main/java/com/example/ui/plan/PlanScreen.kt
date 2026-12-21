@@ -20,20 +20,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -65,20 +72,28 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AccountabilityPresets
 import com.example.data.model.Circle
 import com.example.data.model.CircleMember
 import com.example.data.model.CircleTodo
 import com.example.data.model.ExtendedSharingEvaluator
+import com.example.data.model.PartnerNudgePreset
+import com.example.data.model.PartnerQuestionPreset
 import com.example.data.model.PeriodUtils
+import com.example.data.model.PersonalGoal
 import com.example.data.model.PersonalTodo
 import com.example.data.model.PublishedScheduleEvent
+import com.example.data.model.PublishedTodo
 import com.example.data.model.ScheduleEvent
 import com.example.data.model.ScheduleShareMode
 import com.example.data.model.ShareMode
 import com.example.data.model.SprintDateUtils
 import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.PartnerInteractionSheet
 import com.example.ui.components.SprintCheckControl
+import com.example.ui.components.SprintClockPickerDialog
+import com.example.ui.components.SprintDatePickerDialog
 import com.example.ui.components.SprintDivider
 import com.example.ui.components.SprintEmptyState
 import com.example.ui.components.SprintSectionHeader
@@ -120,6 +135,9 @@ private data class DisplayScheduleItem(
     val startMinute: Int,
     val endMinute: Int,
     val notes: String,
+    val category: String = "",
+    val linkedTodoId: String = "",
+    val linkedGoalId: String = "",
     val busyOnly: Boolean,
     val canDelete: Boolean
 )
@@ -132,36 +150,53 @@ fun PlanScreen(
     membersByCircle: Map<String, List<CircleMember>>,
     personalTodos: List<PersonalTodo>,
     circleTodosByCircle: Map<String, List<CircleTodo>>,
+    peerTodosInActiveCircle: Map<String, List<PublishedTodo>> = emptyMap(),
+    personalGoals: List<PersonalGoal> = emptyList(),
     personalSchedule: List<ScheduleEvent>,
     peerScheduleInActiveCircle: Map<String, List<PublishedScheduleEvent>>,
     onSelectCircle: (String) -> Unit,
-    onAddPersonalTodo: (title: String, dueDate: String?) -> Unit,
+    onAddPersonalTodo: (title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String) -> Unit,
+    onUpdatePersonalTodo: (todoId: String, title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String) -> Unit = { _, _, _, _, _, _ -> },
     onTogglePersonalTodo: (todoId: String, done: Boolean) -> Unit,
+    onSetPersonalTodoVisibleToCircle: (todoId: String, visible: Boolean) -> Unit = { _, _ -> },
     onDeletePersonalTodo: (todoId: String) -> Unit,
-    onAddCircleTodo: (circleId: String, title: String, assigneeUid: String?, assigneeName: String?, dueDate: String?) -> Unit,
+    onAddCircleTodo: (circleId: String, title: String, assigneeUid: String?, assigneeName: String?, dueDate: String?, category: String) -> Unit,
+    onUpdateCircleTodo: (circleId: String, todoId: String, title: String, assigneeUid: String?, assigneeName: String?, dueDate: String?, category: String) -> Unit = { _, _, _, _, _, _, _ -> },
     onToggleCircleTodo: (circleId: String, todoId: String, done: Boolean) -> Unit,
     onDeleteCircleTodo: (circleId: String, todoId: String) -> Unit,
-    onAddScheduleEvent: (title: String, date: String, startMinute: Int, endMinute: Int, notes: String) -> Unit,
+    onAddScheduleEvent: (title: String, date: String, startMinute: Int, endMinute: Int, notes: String, category: String, linkedTodoId: String, linkedGoalId: String) -> Unit,
+    onUpdateScheduleEvent: (eventId: String, title: String, date: String, startMinute: Int, endMinute: Int, notes: String, category: String, linkedTodoId: String, linkedGoalId: String) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onDeleteScheduleEvent: (eventId: String) -> Unit,
+    onUpdateTasksSharing: (circleId: String, shareTasks: ShareMode, shareTasksWith: List<String>) -> Unit = { _, _, _ -> },
     onUpdateScheduleSharing: (
         circleId: String,
         shareSchedule: ScheduleShareMode,
         shareScheduleAudience: ShareMode,
         shareScheduleWith: List<String>
-    ) -> Unit
+    ) -> Unit,
+    onSendPartnerNudge: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerNudgePreset) -> Unit = { _, _, _, _ -> },
+    onSendPartnerQuestion: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerQuestionPreset) -> Unit = { _, _, _, _ -> }
 ) {
     val tokens = LocalSprintTokens.current
     val todayIso = remember { SprintDateUtils.todayIso() }
 
     var section by rememberSaveable { mutableStateOf(PlanSection.TODOS) }
     var taskFilter by rememberSaveable { mutableStateOf(TaskFilter.ALL) }
+    var selectedCategoryFilter by rememberSaveable { mutableStateOf("") }
     var calendarMode by rememberSaveable { mutableStateOf(CalendarViewMode.WEEK) }
     var selectedCalDateIso by rememberSaveable { mutableStateOf(todayIso) }
 
     var showAddTodoDialog by remember { mutableStateOf(false) }
     var showAddEventDialog by remember { mutableStateOf(false) }
+    var editingPersonalTodo by remember { mutableStateOf<PersonalTodo?>(null) }
+    var editingCircleTodo by remember { mutableStateOf<Pair<String, CircleTodo>?>(null) }
+    var allocateTimeForTodo by remember { mutableStateOf<PersonalTodo?>(null) }
+    var editingScheduleEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
+    var showTasksSharingDialog by remember { mutableStateOf(false) }
     var showScheduleSharingDialog by remember { mutableStateOf(false) }
+    var viewingTaskPeerUid by rememberSaveable(activeCircle?.id) { mutableStateOf<String?>(null) }
     var viewingSchedulePeerUid by rememberSaveable(activeCircle?.id) { mutableStateOf<String?>(null) }
+    var interactionTargetPeer by remember { mutableStateOf<CircleMember?>(null) }
 
     val activeMembers = remember(activeCircle?.id, membersByCircle) {
         activeCircle?.let { membersByCircle[it.id] }.orEmpty()
@@ -175,12 +210,24 @@ fun PlanScreen(
     val activeCircleTodos = remember(activeCircle?.id, circleTodosByCircle) {
         activeCircle?.let { circleTodosByCircle[it.id] }.orEmpty()
     }
-
-    val filteredPersonalTodos = remember(personalTodos, taskFilter, todayIso) {
-        personalTodos.filter { matchesTaskFilter(it.done, it.dueDate, taskFilter, todayIso) }
+    val goalTitleById = remember(personalGoals) {
+        personalGoals.associate { it.id to it.title }
     }
-    val filteredCircleTodos = remember(activeCircleTodos, taskFilter, todayIso) {
-        activeCircleTodos.filter { matchesTaskFilter(it.done, it.dueDate, taskFilter, todayIso) }
+    val todoTitleById = remember(personalTodos) {
+        personalTodos.associate { it.id to it.title }
+    }
+
+    val filteredPersonalTodos = remember(personalTodos, taskFilter, selectedCategoryFilter, todayIso) {
+        personalTodos.filter {
+            matchesTaskFilter(it.done, it.dueDate, taskFilter, todayIso) &&
+                (selectedCategoryFilter.isBlank() || it.category == selectedCategoryFilter)
+        }
+    }
+    val filteredCircleTodos = remember(activeCircleTodos, taskFilter, selectedCategoryFilter, todayIso) {
+        activeCircleTodos.filter {
+            matchesTaskFilter(it.done, it.dueDate, taskFilter, todayIso) &&
+                (selectedCategoryFilter.isBlank() || it.category == selectedCategoryFilter)
+        }
     }
 
     Box(
@@ -219,25 +266,56 @@ fun PlanScreen(
                                 color = tokens.textSecondary
                             )
                         }
-                        Surface(
-                            color = tokens.accent,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .testTag(if (section == PlanSection.TODOS) "plan_add_todo_button" else "plan_add_event_button")
-                                .clickable {
-                                    if (section == PlanSection.TODOS) showAddTodoDialog = true
-                                    else showAddEventDialog = true
+                        val viewingTaskPeer = otherMembers.firstOrNull { it.memberUid() == viewingTaskPeerUid }
+                        if (viewingTaskPeer == null) {
+                            Surface(
+                                color = tokens.accent,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .testTag(if (section == PlanSection.TODOS) "plan_add_todo_button" else "plan_add_event_button")
+                                    .clickable {
+                                        if (section == PlanSection.TODOS) showAddTodoDialog = true
+                                        else showAddEventDialog = true
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = if (section == PlanSection.TODOS) "Add task" else "Add schedule event",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = if (section == PlanSection.TODOS) "Add task" else "Add schedule event",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            }
+                        } else if (section == PlanSection.TODOS && activeCircle != null) {
+                            Surface(
+                                color = tokens.accentSubtle,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { interactionTargetPeer = viewingTaskPeer }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = tokens.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Nudge",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tokens.accent
+                                    )
+                                }
                             }
                         }
                     }
@@ -264,6 +342,7 @@ fun PlanScreen(
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             onSelectCircle(c.id)
+                                            viewingTaskPeerUid = null
                                             viewingSchedulePeerUid = null
                                         }
                                 ) {
@@ -282,6 +361,197 @@ fun PlanScreen(
             }
 
             if (section == PlanSection.TODOS) {
+                // View-Only Tasks Accountability Sharing Bar & Member Selector
+                if (activeCircle != null && myMember != null) {
+                    item(key = "tasks_sharing_bar") {
+                        SprintSurface(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            onClick = { showTasksSharingDialog = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    color = tokens.accentSubtle,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Visibility,
+                                            contentDescription = null,
+                                            tint = tokens.accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Task visibility (view-only) · ${activeCircle.name}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = tokens.textPrimary
+                                    )
+                                    Text(
+                                        text = "Show my tasks: ${myMember.tasksShareMode().shortLabel} · Peers can view only",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textSecondary
+                                    )
+                                }
+                                Text(
+                                    text = "Edit",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tokens.accent,
+                                    modifier = Modifier
+                                        .testTag("plan_tasks_sharing_button")
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "tasks_member_pills") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "tasks_me") {
+                                val selected = viewingTaskPeerUid == null
+                                Surface(
+                                    color = if (selected) tokens.accentSubtle else tokens.bgSecondary,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) tokens.accent else tokens.divider
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { viewingTaskPeerUid = null }
+                                ) {
+                                    Text(
+                                        text = "My Tasks",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (selected) tokens.accent else tokens.textSecondary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                            items(otherMembers, key = { it.memberUid() }) { peer ->
+                                val access = ExtendedSharingEvaluator.evaluateTasks(myMember, peer)
+                                val selected = viewingTaskPeerUid == peer.memberUid()
+                                Surface(
+                                    color = if (selected) tokens.accentSubtle else tokens.bgSecondary,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) tokens.accent else tokens.divider
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { viewingTaskPeerUid = peer.memberUid() }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        AvatarBadge(
+                                            name = peer.displayName,
+                                            colorHex = peer.avatarColor,
+                                            photoUrl = peer.photoUrl,
+                                            size = 20.dp
+                                        )
+                                        Text(
+                                            text = peer.displayName.split(" ").firstOrNull() ?: peer.displayName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) tokens.accent else tokens.textPrimary
+                                        )
+                                        if (!access.canView) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Lock,
+                                                contentDescription = "Locked",
+                                                tint = tokens.textSecondary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val selectedTaskPeer = otherMembers.firstOrNull { it.memberUid() == viewingTaskPeerUid }
+                if (selectedTaskPeer != null && myMember != null && activeCircle != null) {
+                    val taskAccess = ExtendedSharingEvaluator.evaluateTasks(myMember, selectedTaskPeer)
+                    item(key = "peer_tasks_card") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SprintSectionHeader(
+                                title = "${selectedTaskPeer.displayName}'s Tasks (View-Only)",
+                                trailingText = if (taskAccess.canView) {
+                                    "${peerTodosInActiveCircle[selectedTaskPeer.memberUid()].orEmpty().size}"
+                                } else null
+                            )
+                            SprintSurface(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                if (!taskAccess.canView) {
+                                    Row(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = tokens.accent)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${selectedTaskPeer.displayName}'s tasks are private",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = tokens.textPrimary
+                                            )
+                                            Text(
+                                                text = taskAccess.reason,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = tokens.textSecondary
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    val peerTodos = peerTodosInActiveCircle[selectedTaskPeer.memberUid()].orEmpty()
+                                        .filter { matchesTaskFilter(it.done, it.dueDate, taskFilter, todayIso) }
+                                    if (peerTodos.isEmpty()) {
+                                        SprintEmptyState(
+                                            icon = Icons.Rounded.CheckCircleOutline,
+                                            title = "No visible tasks yet",
+                                            subtitle = "${selectedTaskPeer.displayName} hasn't marked any personal tasks visible to the circle."
+                                        )
+                                    } else {
+                                        peerTodos.forEachIndexed { idx, pTodo ->
+                                            FlatTaskRow(
+                                                title = pTodo.title,
+                                                done = pTodo.done,
+                                                dueDate = pTodo.dueDate,
+                                                todayIso = todayIso,
+                                                badgeLabel = "View-only",
+                                                badgeIsShared = true,
+                                                assigneeName = null,
+                                                readOnly = true,
+                                                onToggle = {},
+                                                onDelete = null
+                                            )
+                                            if (idx < peerTodos.lastIndex) {
+                                                SprintDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                 // Task Filter Chips (Today / Upcoming / Overdue / Done / All)
                 item(key = "task_filters") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -332,11 +602,33 @@ fun PlanScreen(
                     }
                 }
 
-                // 1. PRIVATE TASKS
+                // Category filter chips
+                item(key = "category_filter_row") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "cat_all") {
+                            FilterChip(
+                                selected = selectedCategoryFilter.isBlank(),
+                                onClick = { selectedCategoryFilter = "" },
+                                label = { Text("All categories") }
+                            )
+                        }
+                        items(AccountabilityPresets.CATEGORIES, key = { it.first }) { (code, label) ->
+                            FilterChip(
+                                selected = selectedCategoryFilter == code,
+                                onClick = {
+                                    selectedCategoryFilter = if (selectedCategoryFilter == code) "" else code
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+
+                // 1. MY TASKS (Private or View-Only to Accountability Circle)
                 item(key = "private_todos_section") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SprintSectionHeader(
-                            title = "Private Tasks",
+                            title = "My Tasks",
                             trailingText = "${filteredPersonalTodos.size}"
                         )
                         SprintSurface(
@@ -346,9 +638,9 @@ fun PlanScreen(
                             if (filteredPersonalTodos.isEmpty()) {
                                 SprintEmptyState(
                                     icon = Icons.Rounded.CheckCircleOutline,
-                                    title = if (personalTodos.isEmpty()) "No private tasks yet" else "Nothing in ${taskFilter.label}",
+                                    title = if (personalTodos.isEmpty()) "No personal tasks yet" else "Nothing in ${taskFilter.label}",
                                     subtitle = if (personalTodos.isEmpty()) {
-                                        "Tasks stay private by default. Tap + to capture your next action."
+                                        "Tasks stay private unless you mark them View-only for your circle. Tap + to add one."
                                     } else {
                                         "Switch filters above or add a new task."
                                     },
@@ -357,15 +649,26 @@ fun PlanScreen(
                                 )
                             } else {
                                 filteredPersonalTodos.forEachIndexed { idx, todo ->
+                                    val scheduledMins = personalSchedule
+                                        .filter { it.linkedTodoId == todo.id }
+                                        .sumOf { (it.endMinute - it.startMinute).coerceAtLeast(0) }
                                     FlatTaskRow(
                                         title = todo.title,
                                         done = todo.done,
                                         dueDate = todo.dueDate,
                                         todayIso = todayIso,
-                                        badgeLabel = "Private",
-                                        badgeIsShared = false,
+                                        categoryLabel = todo.category.takeIf { it.isNotBlank() }?.let { AccountabilityPresets.categoryLabel(it) },
+                                        linkedGoalTitle = goalTitleById[todo.linkedGoalId],
+                                        scheduledMinutes = scheduledMins,
+                                        badgeLabel = if (todo.visibleToCircle) "Visible (View-only)" else "Private",
+                                        badgeIsShared = todo.visibleToCircle,
                                         assigneeName = null,
+                                        onBadgeClick = {
+                                            onSetPersonalTodoVisibleToCircle(todo.id, !todo.visibleToCircle)
+                                        },
                                         onToggle = { onTogglePersonalTodo(todo.id, !todo.done) },
+                                        onAllocateTime = { allocateTimeForTodo = todo },
+                                        onEdit = { editingPersonalTodo = todo },
                                         onDelete = { onDeletePersonalTodo(todo.id) }
                                     )
                                     if (idx < filteredPersonalTodos.lastIndex) {
@@ -400,7 +703,7 @@ fun PlanScreen(
                                     text = if (activeCircleTodos.isEmpty()) {
                                         "No shared tasks in ${activeCircle.name} yet. Tap + and pick this circle to collaborate."
                                     } else {
-                                        "No shared tasks match ${taskFilter.label}."
+                                        "No shared tasks match current filters."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tokens.textSecondary,
@@ -408,18 +711,20 @@ fun PlanScreen(
                                 )
                             } else {
                                 filteredCircleTodos.forEachIndexed { idx, todo ->
-                                    val canDelete = todo.createdBy == userProfile.uid ||
+                                    val canManage = todo.createdBy == userProfile.uid ||
                                         activeCircle.isAdminOrOwner(userProfile.uid)
                                     FlatTaskRow(
                                         title = todo.title,
                                         done = todo.done,
                                         dueDate = todo.dueDate,
                                         todayIso = todayIso,
+                                        categoryLabel = todo.category.takeIf { it.isNotBlank() }?.let { AccountabilityPresets.categoryLabel(it) },
                                         badgeLabel = activeCircle.name,
                                         badgeIsShared = true,
                                         assigneeName = todo.assigneeName,
                                         onToggle = { onToggleCircleTodo(activeCircle.id, todo.id, !todo.done) },
-                                        onDelete = if (canDelete) ({ onDeleteCircleTodo(activeCircle.id, todo.id) }) else null
+                                        onEdit = if (canManage) ({ editingCircleTodo = activeCircle.id to todo }) else null,
+                                        onDelete = if (canManage) ({ onDeleteCircleTodo(activeCircle.id, todo.id) }) else null
                                     )
                                     if (idx < filteredCircleTodos.lastIndex) {
                                         SprintDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -429,6 +734,7 @@ fun PlanScreen(
                         }
                     }
                 }
+                } // end else (My Tasks + Circle Shared Tasks)
             } else {
                 // SCHEDULE SECTION
                 if (activeCircle != null && myMember != null) {
@@ -601,6 +907,9 @@ fun PlanScreen(
                                 startMinute = ev.startMinute,
                                 endMinute = ev.endMinute,
                                 notes = ev.notes,
+                                category = ev.category,
+                                linkedTodoId = ev.linkedTodoId,
+                                linkedGoalId = ev.linkedGoalId,
                                 busyOnly = false,
                                 canDelete = true
                             )
@@ -614,6 +923,7 @@ fun PlanScreen(
                                 startMinute = ev.startMinute,
                                 endMinute = ev.endMinute,
                                 notes = if (ev.busyOnly) "" else ev.notes,
+                                category = if (ev.busyOnly) "" else ev.category,
                                 busyOnly = ev.busyOnly,
                                 canDelete = false
                             )
@@ -691,9 +1001,16 @@ fun PlanScreen(
                                     )
                                 } else {
                                     visibleEvents.forEachIndexed { idx, ev ->
+                                        val sourceEvent = if (ev.canDelete) {
+                                            personalSchedule.firstOrNull { it.id == ev.id }
+                                        } else null
                                         ScheduleTimelineRow(
                                             item = ev,
                                             showDateHeader = calendarMode == CalendarViewMode.WEEK,
+                                            categoryLabel = ev.category.takeIf { it.isNotBlank() }?.let { AccountabilityPresets.categoryLabel(it) },
+                                            linkedTodoTitle = todoTitleById[ev.linkedTodoId],
+                                            linkedGoalTitle = goalTitleById[ev.linkedGoalId],
+                                            onEdit = sourceEvent?.let { src -> { editingScheduleEvent = src } },
                                             onDelete = if (ev.canDelete) ({ onDeleteScheduleEvent(ev.id) }) else null
                                         )
                                         if (idx < visibleEvents.lastIndex) {
@@ -710,30 +1027,150 @@ fun PlanScreen(
     }
 
     if (showAddTodoDialog) {
-        AddTodoDialog(
+        TodoEditorDialog(
+            dialogTitle = "New Task",
+            confirmLabel = "Add",
             circles = circles,
             defaultCircleId = activeCircle?.id,
             membersByCircle = membersByCircle,
+            personalGoals = personalGoals,
+            existingPersonalTodo = null,
+            existingCircleTodo = null,
+            defaultCategory = selectedCategoryFilter,
             onDismiss = { showAddTodoDialog = false },
-            onAddPrivate = { title, due ->
-                onAddPersonalTodo(title, due)
+            onSavePersonal = { title, due, visibleToCircle, category, linkedGoalId ->
+                onAddPersonalTodo(title, due, visibleToCircle, category, linkedGoalId)
                 showAddTodoDialog = false
             },
-            onAddCircle = { cid, title, assigneeUid, assigneeName, due ->
-                onAddCircleTodo(cid, title, assigneeUid, assigneeName, due)
+            onSaveCircle = { cid, title, assigneeUid, assigneeName, due, category ->
+                onAddCircleTodo(cid, title, assigneeUid, assigneeName, due, category)
                 showAddTodoDialog = false
             }
         )
     }
 
+    editingPersonalTodo?.let { targetTodo ->
+        TodoEditorDialog(
+            dialogTitle = "Edit Task",
+            confirmLabel = "Save",
+            circles = circles,
+            defaultCircleId = activeCircle?.id,
+            membersByCircle = membersByCircle,
+            personalGoals = personalGoals,
+            existingPersonalTodo = targetTodo,
+            existingCircleTodo = null,
+            onDismiss = { editingPersonalTodo = null },
+            onSavePersonal = { title, due, visibleToCircle, category, linkedGoalId ->
+                onUpdatePersonalTodo(targetTodo.id, title, due, visibleToCircle, category, linkedGoalId)
+                editingPersonalTodo = null
+            },
+            onSaveCircle = { _, _, _, _, _, _ -> editingPersonalTodo = null }
+        )
+    }
+
+    editingCircleTodo?.let { (cid, targetTodo) ->
+        TodoEditorDialog(
+            dialogTitle = "Edit Circle Task",
+            confirmLabel = "Save",
+            circles = circles,
+            defaultCircleId = cid,
+            membersByCircle = membersByCircle,
+            personalGoals = personalGoals,
+            existingPersonalTodo = null,
+            existingCircleTodo = targetTodo,
+            onDismiss = { editingCircleTodo = null },
+            onSavePersonal = { _, _, _, _, _ -> editingCircleTodo = null },
+            onSaveCircle = { targetCid, title, assigneeUid, assigneeName, due, category ->
+                onUpdateCircleTodo(targetCid, targetTodo.id, title, assigneeUid, assigneeName, due, category)
+                editingCircleTodo = null
+            }
+        )
+    }
+
+    allocateTimeForTodo?.let { todo ->
+        ScheduleEventEditorDialog(
+            dialogTitle = "Allocate Time for Task",
+            confirmLabel = "Schedule",
+            defaultDate = todo.dueDate ?: selectedCalDateIso,
+            personalTodos = personalTodos,
+            personalGoals = personalGoals,
+            existingEvent = null,
+            prefillTitle = todo.title,
+            prefillCategory = todo.category,
+            prefillLinkedTodoId = todo.id,
+            prefillLinkedGoalId = todo.linkedGoalId,
+            onDismiss = { allocateTimeForTodo = null },
+            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId ->
+                onAddScheduleEvent(title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId)
+                selectedCalDateIso = date
+                allocateTimeForTodo = null
+            }
+        )
+    }
+
+    if (showTasksSharingDialog && activeCircle != null && myMember != null) {
+        TasksSharingDialog(
+            circleName = activeCircle.name,
+            currentMode = myMember.tasksShareMode(),
+            currentSelectedUids = myMember.shareTasksWith,
+            otherMembers = otherMembers,
+            onDismiss = { showTasksSharingDialog = false },
+            onSave = { mode, uids ->
+                onUpdateTasksSharing(activeCircle.id, mode, uids)
+                showTasksSharingDialog = false
+            }
+        )
+    }
+
+    interactionTargetPeer?.let { target ->
+        val cid = activeCircle?.id
+        if (cid != null) {
+            PartnerInteractionSheet(
+                partnerName = target.displayName,
+                partnerColorHex = target.avatarColor,
+                partnerPhotoUrl = target.photoUrl,
+                circleName = activeCircle.name,
+                onDismiss = { interactionTargetPeer = null },
+                onSendNudge = { preset ->
+                    onSendPartnerNudge(cid, target.memberUid(), target.displayName, preset)
+                },
+                onSendQuestion = { preset ->
+                    onSendPartnerQuestion(cid, target.memberUid(), target.displayName, preset)
+                }
+            )
+        }
+    }
+
     if (showAddEventDialog) {
-        AddScheduleEventDialog(
+        ScheduleEventEditorDialog(
+            dialogTitle = "Add Schedule Block",
+            confirmLabel = "Add",
             defaultDate = selectedCalDateIso,
+            personalTodos = personalTodos,
+            personalGoals = personalGoals,
+            existingEvent = null,
             onDismiss = { showAddEventDialog = false },
-            onAdd = { title, date, startMin, endMin, notes ->
-                onAddScheduleEvent(title, date, startMin, endMin, notes)
+            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId ->
+                onAddScheduleEvent(title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId)
                 selectedCalDateIso = date
                 showAddEventDialog = false
+            }
+        )
+    }
+
+    editingScheduleEvent?.let { targetEvent ->
+        ScheduleEventEditorDialog(
+            dialogTitle = "Edit Schedule Block",
+            confirmLabel = "Save",
+            defaultDate = targetEvent.date,
+            personalTodos = personalTodos,
+            personalGoals = personalGoals,
+            existingEvent = targetEvent,
+            onDismiss = { editingScheduleEvent = null },
+            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId ->
+                onUpdateScheduleEvent(targetEvent.id, title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId)
+                selectedCalDateIso = date
+                editingScheduleEvent = null
             }
         )
     }
@@ -775,10 +1212,17 @@ private fun FlatTaskRow(
     done: Boolean,
     dueDate: String?,
     todayIso: String,
+    categoryLabel: String? = null,
+    linkedGoalTitle: String? = null,
+    scheduledMinutes: Int = 0,
     badgeLabel: String,
     badgeIsShared: Boolean,
     assigneeName: String?,
+    readOnly: Boolean = false,
+    onBadgeClick: (() -> Unit)? = null,
     onToggle: () -> Unit,
+    onAllocateTime: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)?
 ) {
     val tokens = LocalSprintTokens.current
@@ -788,16 +1232,16 @@ private fun FlatTaskRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggle)
+            .then(if (!readOnly) Modifier.clickable(onClick = onToggle) else Modifier)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         SprintCheckControl(
             checked = done,
-            enabled = true,
+            enabled = !readOnly,
             onToggle = onToggle,
-            contentDescription = "Toggle $title",
+            contentDescription = if (readOnly) title else "Toggle $title",
             accentColor = if (badgeIsShared) tokens.accentSecondary else tokens.accent
         )
 
@@ -816,57 +1260,115 @@ private fun FlatTaskRow(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Row(
+            LazyRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (!categoryLabel.isNullOrBlank()) {
+                    item(key = "cat") {
+                        SprintStatusBadge(
+                            label = categoryLabel,
+                            tint = tokens.accentSecondary,
+                            background = tokens.accentSubtle
+                        )
+                    }
+                }
                 if (!dueDate.isNullOrBlank()) {
-                    val dueTint = when {
-                        isOverdue -> tokens.danger
-                        isDueToday -> tokens.accent
-                        else -> tokens.textSecondary
+                    item(key = "due") {
+                        val dueTint = when {
+                            isOverdue -> tokens.danger
+                            isDueToday -> tokens.accent
+                            else -> tokens.textSecondary
+                        }
+                        val dueBg = when {
+                            isOverdue -> tokens.dangerSubtle
+                            isDueToday -> tokens.accentSubtle
+                            else -> tokens.surfaceVariant
+                        }
+                        SprintStatusBadge(
+                            label = when {
+                                isDueToday -> "Today"
+                                isOverdue -> "Overdue · $dueDate"
+                                else -> dueDate
+                            },
+                            tint = dueTint,
+                            background = dueBg
+                        )
                     }
-                    val dueBg = when {
-                        isOverdue -> tokens.dangerSubtle
-                        isDueToday -> tokens.accentSubtle
-                        else -> tokens.surfaceVariant
+                }
+
+                if (!linkedGoalTitle.isNullOrBlank()) {
+                    item(key = "goal") {
+                        SprintStatusBadge(
+                            label = linkedGoalTitle,
+                            icon = Icons.Rounded.Flag,
+                            tint = tokens.accent,
+                            background = tokens.accentSubtle
+                        )
                     }
+                }
+
+                if (scheduledMinutes > 0) {
+                    item(key = "sched") {
+                        SprintStatusBadge(
+                            label = PeriodUtils.formatDurationMinutes(scheduledMinutes),
+                            icon = Icons.Rounded.AccessTime,
+                            tint = tokens.success,
+                            background = tokens.successSubtle
+                        )
+                    }
+                }
+
+                item(key = "vis") {
                     SprintStatusBadge(
-                        label = when {
-                            isDueToday -> "Today"
-                            isOverdue -> "Overdue · $dueDate"
-                            else -> dueDate
-                        },
-                        tint = dueTint,
-                        background = dueBg
+                        label = badgeLabel,
+                        icon = if (badgeIsShared) Icons.Rounded.Visibility else Icons.Rounded.Lock,
+                        tint = if (badgeIsShared) tokens.accent else tokens.textSecondary,
+                        background = if (badgeIsShared) tokens.accentSubtle else tokens.surfaceVariant,
+                        onClick = onBadgeClick
                     )
                 }
 
-                SprintStatusBadge(
-                    label = badgeLabel,
-                    icon = if (badgeIsShared) Icons.Rounded.Groups else Icons.Rounded.Lock,
-                    tint = if (badgeIsShared) tokens.accent else tokens.textSecondary,
-                    background = if (badgeIsShared) tokens.accentSubtle else tokens.surfaceVariant
-                )
-
                 if (!assigneeName.isNullOrBlank()) {
-                    Text(
-                        text = "@${assigneeName.split(" ").firstOrNull() ?: assigneeName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textSecondary,
-                        maxLines = 1
-                    )
+                    item(key = "assignee") {
+                        Text(
+                            text = "@${assigneeName.split(" ").firstOrNull() ?: assigneeName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
 
+        if (onAllocateTime != null) {
+            IconButton(onClick = onAllocateTime, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.AccessTime,
+                    contentDescription = "Allocate schedule time for $title",
+                    tint = tokens.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        if (onEdit != null) {
+            IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Edit $title",
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
         if (onDelete != null) {
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Delete $title",
                     tint = tokens.textSecondary,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -1096,6 +1598,10 @@ private fun CalendarNavigatorSurface(
 private fun ScheduleTimelineRow(
     item: DisplayScheduleItem,
     showDateHeader: Boolean,
+    categoryLabel: String? = null,
+    linkedTodoTitle: String? = null,
+    linkedGoalTitle: String? = null,
+    onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)?
 ) {
     val tokens = LocalSprintTokens.current
@@ -1115,7 +1621,7 @@ private fun ScheduleTimelineRow(
         )
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1127,7 +1633,8 @@ private fun ScheduleTimelineRow(
                     fontWeight = FontWeight.SemiBold,
                     color = tokens.textPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (item.busyOnly) {
                     SprintStatusBadge(
@@ -1150,6 +1657,39 @@ private fun ScheduleTimelineRow(
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                 color = tokens.accent
             )
+            if (!categoryLabel.isNullOrBlank() || !linkedTodoTitle.isNullOrBlank() || !linkedGoalTitle.isNullOrBlank()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!categoryLabel.isNullOrBlank()) {
+                        item(key = "cat") {
+                            SprintStatusBadge(
+                                label = categoryLabel,
+                                tint = tokens.accentSecondary,
+                                background = tokens.accentSubtle
+                            )
+                        }
+                    }
+                    if (!linkedTodoTitle.isNullOrBlank()) {
+                        item(key = "todo") {
+                            SprintStatusBadge(
+                                label = linkedTodoTitle,
+                                icon = Icons.Rounded.CheckCircleOutline,
+                                tint = tokens.success,
+                                background = tokens.successSubtle
+                            )
+                        }
+                    }
+                    if (!linkedGoalTitle.isNullOrBlank()) {
+                        item(key = "goal") {
+                            SprintStatusBadge(
+                                label = linkedGoalTitle,
+                                icon = Icons.Rounded.Flag,
+                                tint = tokens.accent,
+                                background = tokens.accentSubtle
+                            )
+                        }
+                    }
+                }
+            }
             if (item.notes.isNotBlank()) {
                 Text(
                     text = item.notes,
@@ -1160,33 +1700,80 @@ private fun ScheduleTimelineRow(
                 )
             }
         }
+        if (onEdit != null) {
+            IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Edit event",
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
         if (onDelete != null) {
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Delete event",
                     tint = tokens.textSecondary,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
     }
 }
 
+private enum class TodoVisibilityChoice {
+    PRIVATE,
+    VIEW_ONLY_CIRCLE,
+    COLLABORATIVE_CIRCLE
+}
+
 @Composable
-private fun AddTodoDialog(
+private fun TodoEditorDialog(
+    dialogTitle: String,
+    confirmLabel: String,
     circles: List<Circle>,
     defaultCircleId: String?,
     membersByCircle: Map<String, List<CircleMember>>,
+    personalGoals: List<PersonalGoal>,
+    existingPersonalTodo: PersonalTodo?,
+    existingCircleTodo: CircleTodo?,
+    defaultCategory: String = "",
     onDismiss: () -> Unit,
-    onAddPrivate: (title: String, dueDate: String?) -> Unit,
-    onAddCircle: (circleId: String, title: String, assigneeUid: String?, assigneeName: String?, dueDate: String?) -> Unit
+    onSavePersonal: (title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String) -> Unit,
+    onSaveCircle: (circleId: String, title: String, assigneeUid: String?, assigneeName: String?, dueDate: String?, category: String) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var dueDate by remember { mutableStateOf("") }
-    // null means Private (default!)
-    var targetCircleId by remember { mutableStateOf<String?>(null) }
-    var selectedAssigneeUid by remember { mutableStateOf<String?>(null) }
+    val tokens = LocalSprintTokens.current
+    val isEditingCircle = existingCircleTodo != null
+    val isEditingPersonal = existingPersonalTodo != null
+    var title by remember {
+        mutableStateOf(existingPersonalTodo?.title ?: existingCircleTodo?.title.orEmpty())
+    }
+    var dueDate by remember {
+        mutableStateOf(existingPersonalTodo?.dueDate ?: existingCircleTodo?.dueDate)
+    }
+    var category by remember {
+        mutableStateOf(existingPersonalTodo?.category ?: existingCircleTodo?.category ?: defaultCategory)
+    }
+    var linkedGoalId by remember {
+        mutableStateOf(existingPersonalTodo?.linkedGoalId.orEmpty())
+    }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var visMode by remember {
+        mutableStateOf(
+            when {
+                isEditingCircle -> TodoVisibilityChoice.COLLABORATIVE_CIRCLE
+                existingPersonalTodo?.visibleToCircle == true -> TodoVisibilityChoice.VIEW_ONLY_CIRCLE
+                else -> TodoVisibilityChoice.PRIVATE
+            }
+        )
+    }
+    var targetCircleId by remember { mutableStateOf(defaultCircleId ?: circles.firstOrNull()?.id) }
+    var selectedAssigneeUid by remember { mutableStateOf(existingCircleTodo?.assigneeUid) }
+
+    val todayIso = remember { SprintDateUtils.todayIso() }
+    val tomorrowIso = remember { LocalDate.now().plusDays(1).toString() }
 
     val circleMembers = remember(targetCircleId, membersByCircle) {
         targetCircleId?.let { membersByCircle[it] }.orEmpty()
@@ -1194,9 +1781,12 @@ private fun AddTodoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New Task") },
+        title = { Text(dialogTitle) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it.take(140) },
@@ -1204,58 +1794,166 @@ private fun AddTodoDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("todo_title_input")
                 )
-                OutlinedTextField(
-                    value = dueDate,
-                    onValueChange = { dueDate = it.take(10) },
-                    label = { Text("Due date (optional, YYYY-MM-DD)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Visibility", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item(key = "vis_private") {
+
+                Text("Category", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item(key = "cat_none") {
                         FilterChip(
-                            selected = targetCircleId == null,
-                            onClick = {
-                                targetCircleId = null
-                                selectedAssigneeUid = null
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Private") }
+                            selected = category.isBlank(),
+                            onClick = { category = "" },
+                            label = { Text("None") }
                         )
                     }
-                    items(circles, key = { it.id }) { c ->
+                    items(AccountabilityPresets.CATEGORIES, key = { it.first }) { (code, label) ->
                         FilterChip(
-                            selected = targetCircleId == c.id,
-                            onClick = {
-                                targetCircleId = c.id
-                                selectedAssigneeUid = null
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text(c.name) }
+                            selected = category == code,
+                            onClick = { category = if (category == code) "" else code },
+                            label = { Text(label) }
                         )
                     }
                 }
 
-                if (targetCircleId != null && circleMembers.isNotEmpty()) {
-                    Text("Assignee (optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item(key = "assignee_any") {
+                Text("Due date (optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item(key = "due_none") {
+                        FilterChip(
+                            selected = dueDate == null,
+                            onClick = { dueDate = null },
+                            label = { Text("No date") }
+                        )
+                    }
+                    item(key = "due_today") {
+                        FilterChip(
+                            selected = dueDate == todayIso,
+                            onClick = { dueDate = todayIso },
+                            label = { Text("Today") }
+                        )
+                    }
+                    item(key = "due_tomorrow") {
+                        FilterChip(
+                            selected = dueDate == tomorrowIso,
+                            onClick = { dueDate = tomorrowIso },
+                            label = { Text("Tomorrow") }
+                        )
+                    }
+                    item(key = "due_pick") {
+                        val customPicked = dueDate != null && dueDate != todayIso && dueDate != tomorrowIso
+                        FilterChip(
+                            selected = customPicked,
+                            onClick = { showDatePicker = true },
+                            leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(if (customPicked) dueDate!! else "Pick date") }
+                        )
+                    }
+                }
+
+                if (!isEditingCircle && personalGoals.isNotEmpty()) {
+                    Text("Connect to goal (optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "goal_none") {
                             FilterChip(
-                                selected = selectedAssigneeUid == null,
-                                onClick = { selectedAssigneeUid = null },
-                                label = { Text("Anyone") }
+                                selected = linkedGoalId.isBlank(),
+                                onClick = { linkedGoalId = "" },
+                                label = { Text("No goal") }
                             )
                         }
-                        items(circleMembers, key = { it.memberUid() }) { m ->
+                        items(personalGoals, key = { it.id }) { g ->
                             FilterChip(
-                                selected = selectedAssigneeUid == m.memberUid(),
-                                onClick = { selectedAssigneeUid = m.memberUid() },
-                                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                label = { Text(m.displayName) }
+                                selected = linkedGoalId == g.id,
+                                onClick = { linkedGoalId = if (linkedGoalId == g.id) "" else g.id },
+                                leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                label = { Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             )
                         }
                     }
+                }
+
+                if (!isEditingPersonal && !isEditingCircle) {
+                    Text("Visibility", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(
+                            selected = visMode == TodoVisibilityChoice.PRIVATE,
+                            onClick = {
+                                visMode = TodoVisibilityChoice.PRIVATE
+                                selectedAssigneeUid = null
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Private (only me)") }
+                        )
+                        if (circles.isNotEmpty()) {
+                            FilterChip(
+                                selected = visMode == TodoVisibilityChoice.VIEW_ONLY_CIRCLE,
+                                onClick = {
+                                    visMode = TodoVisibilityChoice.VIEW_ONLY_CIRCLE
+                                    selectedAssigneeUid = null
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Show to circle (view-only)") }
+                            )
+                            FilterChip(
+                                selected = visMode == TodoVisibilityChoice.COLLABORATIVE_CIRCLE,
+                                onClick = { visMode = TodoVisibilityChoice.COLLABORATIVE_CIRCLE },
+                                leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Shared circle task (anyone can tick)") }
+                            )
+                        }
+                    }
+                } else if (isEditingPersonal && circles.isNotEmpty()) {
+                    FilterChip(
+                        selected = visMode == TodoVisibilityChoice.VIEW_ONLY_CIRCLE,
+                        onClick = {
+                            visMode = if (visMode == TodoVisibilityChoice.VIEW_ONLY_CIRCLE) {
+                                TodoVisibilityChoice.PRIVATE
+                            } else {
+                                TodoVisibilityChoice.VIEW_ONLY_CIRCLE
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Show to circle (view-only)") }
+                    )
+                }
+
+                if (visMode == TodoVisibilityChoice.COLLABORATIVE_CIRCLE && circles.isNotEmpty()) {
+                    if (!isEditingCircle) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(circles, key = { it.id }) { c ->
+                                FilterChip(
+                                    selected = targetCircleId == c.id,
+                                    onClick = {
+                                        targetCircleId = c.id
+                                        selectedAssigneeUid = null
+                                    },
+                                    label = { Text(c.name) }
+                                )
+                            }
+                        }
+                    }
+                    if (circleMembers.isNotEmpty()) {
+                        Text("Assignee (optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "assignee_any") {
+                                FilterChip(
+                                    selected = selectedAssigneeUid == null,
+                                    onClick = { selectedAssigneeUid = null },
+                                    label = { Text("Anyone") }
+                                )
+                            }
+                            items(circleMembers, key = { it.memberUid() }) { m ->
+                                FilterChip(
+                                    selected = selectedAssigneeUid == m.memberUid(),
+                                    onClick = { selectedAssigneeUid = m.memberUid() },
+                                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    label = { Text(m.displayName) }
+                                )
+                            }
+                        }
+                    }
+                } else if (visMode == TodoVisibilityChoice.VIEW_ONLY_CIRCLE) {
+                    Text(
+                        text = "Circle partners can view this task when mutual task visibility is enabled, but only you can tick or delete it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary
+                    )
                 }
             }
         },
@@ -1263,43 +1961,86 @@ private fun AddTodoDialog(
             TextButton(
                 onClick = {
                     val cleanTitle = title.trim()
-                    val cleanDue = dueDate.trim().ifBlank { null }
-                    val cid = targetCircleId
-                    if (cid == null) {
-                        onAddPrivate(cleanTitle, cleanDue)
-                    } else {
+                    if (visMode == TodoVisibilityChoice.COLLABORATIVE_CIRCLE && targetCircleId != null) {
+                        val cid = targetCircleId!!
                         val assignee = circleMembers.firstOrNull { it.memberUid() == selectedAssigneeUid }
-                        onAddCircle(cid, cleanTitle, assignee?.memberUid(), assignee?.displayName, cleanDue)
+                        onSaveCircle(cid, cleanTitle, assignee?.memberUid(), assignee?.displayName, dueDate, category)
+                    } else {
+                        onSavePersonal(cleanTitle, dueDate, visMode == TodoVisibilityChoice.VIEW_ONLY_CIRCLE, category, linkedGoalId)
                     }
                 },
                 enabled = title.trim().isNotEmpty()
             ) {
-                Text("Add")
+                Text(confirmLabel)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+
+    if (showDatePicker) {
+        SprintDatePickerDialog(
+            initialDateIso = dueDate ?: todayIso,
+            onDismiss = { showDatePicker = false },
+            onDateSelected = { picked -> dueDate = picked }
+        )
+    }
 }
 
 @Composable
-private fun AddScheduleEventDialog(
+private fun ScheduleEventEditorDialog(
+    dialogTitle: String,
+    confirmLabel: String,
     defaultDate: String = SprintDateUtils.todayIso(),
+    personalTodos: List<PersonalTodo> = emptyList(),
+    personalGoals: List<PersonalGoal> = emptyList(),
+    existingEvent: ScheduleEvent? = null,
+    prefillTitle: String = "",
+    prefillCategory: String = "",
+    prefillLinkedTodoId: String = "",
+    prefillLinkedGoalId: String = "",
     onDismiss: () -> Unit,
-    onAdd: (title: String, date: String, startMinute: Int, endMinute: Int, notes: String) -> Unit
+    onSave: (
+        title: String,
+        date: String,
+        startMinute: Int,
+        endMinute: Int,
+        notes: String,
+        category: String,
+        linkedTodoId: String,
+        linkedGoalId: String
+    ) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(defaultDate) }
-    var startHour by remember { mutableIntStateOf(9) }
-    var durationHours by remember { mutableIntStateOf(1) }
-    var notes by remember { mutableStateOf("") }
+    val tokens = LocalSprintTokens.current
+    var title by remember { mutableStateOf(existingEvent?.title ?: prefillTitle) }
+    var date by remember { mutableStateOf(existingEvent?.date ?: defaultDate) }
+    var startMinute by remember { mutableIntStateOf(existingEvent?.startMinute ?: (9 * 60)) }
+    var endMinute by remember { mutableIntStateOf(existingEvent?.endMinute ?: (10 * 60)) }
+    var notes by remember { mutableStateOf(existingEvent?.notes.orEmpty()) }
+    var category by remember { mutableStateOf(existingEvent?.category ?: prefillCategory) }
+    var linkedTodoId by remember { mutableStateOf(existingEvent?.linkedTodoId ?: prefillLinkedTodoId) }
+    var linkedGoalId by remember { mutableStateOf(existingEvent?.linkedGoalId ?: prefillLinkedGoalId) }
+
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showStartClock by remember { mutableStateOf(false) }
+    var showEndClock by remember { mutableStateOf(false) }
+
+    val todayIso = remember { SprintDateUtils.todayIso() }
+    val tomorrowIso = remember { LocalDate.now().plusDays(1).toString() }
+    val durationMins = (endMinute - startMinute).coerceAtLeast(0)
+    val openTodos = remember(personalTodos, linkedTodoId) {
+        personalTodos.filter { !it.done || it.id == linkedTodoId }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add schedule block") },
+        title = { Text(dialogTitle) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it.take(120) },
@@ -1307,41 +2048,228 @@ private fun AddScheduleEventDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("schedule_title_input")
                 )
-                OutlinedTextField(
-                    value = date,
-                    onValueChange = { date = it.take(10) },
-                    label = { Text("Date (YYYY-MM-DD)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Start: ${PeriodUtils.formatMinutesOfDay(startHour * 60)}",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(onClick = { startHour = (startHour - 1).coerceAtLeast(0) }) { Text("-") }
-                        OutlinedButton(onClick = { startHour = (startHour + 1).coerceAtMost(22) }) { Text("+") }
+
+                Text("Category", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item(key = "cat_none") {
+                        FilterChip(
+                            selected = category.isBlank(),
+                            onClick = { category = "" },
+                            label = { Text("None") }
+                        )
+                    }
+                    items(AccountabilityPresets.CATEGORIES, key = { it.first }) { (code, label) ->
+                        FilterChip(
+                            selected = category == code,
+                            onClick = { category = if (category == code) "" else code },
+                            label = { Text(label) }
+                        )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+
+                // Calendar Date Selector
+                Surface(
+                    color = tokens.bgSecondary,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, tokens.divider),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showDatePicker = true }
                 ) {
-                    Text(
-                        text = "Duration: ${durationHours}h",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(onClick = { durationHours = (durationHours - 1).coerceAtLeast(1) }) { Text("-") }
-                        OutlinedButton(onClick = { durationHours = (durationHours + 1).coerceAtMost(8) }) { Text("+") }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = SprintDateUtils.formatPrettyDate(date),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tokens.textPrimary
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (date != todayIso) {
+                                Text(
+                                    text = "Today",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { date = todayIso }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            } else if (date != tomorrowIso) {
+                                Text(
+                                    text = "Tomorrow",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.accent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { date = tomorrowIso }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = "Change",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = tokens.accent
+                            )
+                        }
                     }
                 }
+
+                // Interactive Clock Start / End Pickers
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = tokens.bgSecondary,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .testTag("schedule_start_clock_button")
+                            .clickable { showStartClock = true }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.AccessTime, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(14.dp))
+                                Text("START", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
+                            }
+                            Text(
+                                text = PeriodUtils.formatMinutesOfDay(startMinute),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = tokens.textPrimary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = tokens.bgSecondary,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .testTag("schedule_end_clock_button")
+                            .clickable { showEndClock = true }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.AccessTime, contentDescription = null, tint = tokens.accent, modifier = Modifier.size(14.dp))
+                                Text("END", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
+                            }
+                            Text(
+                                text = PeriodUtils.formatMinutesOfDay(endMinute.coerceAtMost(1439)),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = tokens.textPrimary
+                            )
+                        }
+                    }
+                }
+
+                // Quick duration helper pills + duration summary
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = PeriodUtils.formatDurationMinutes(durationMins),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                        color = tokens.accent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    listOf(30 to "30m", 60 to "1h", 90 to "1.5h", 120 to "2h").forEach { (mins, lbl) ->
+                        FilterChip(
+                            selected = durationMins == mins,
+                            onClick = {
+                                endMinute = (startMinute + mins).coerceAtMost(1440)
+                            },
+                            label = { Text(lbl) }
+                        )
+                    }
+                }
+
+                if (openTodos.isNotEmpty()) {
+                    Text("Connect task (optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "todo_none") {
+                            FilterChip(
+                                selected = linkedTodoId.isBlank(),
+                                onClick = { linkedTodoId = "" },
+                                label = { Text("None") }
+                            )
+                        }
+                        items(openTodos, key = { it.id }) { t ->
+                            FilterChip(
+                                selected = linkedTodoId == t.id,
+                                onClick = {
+                                    if (linkedTodoId == t.id) {
+                                        linkedTodoId = ""
+                                    } else {
+                                        linkedTodoId = t.id
+                                        if (title.isBlank()) title = t.title.take(120)
+                                        if (category.isBlank() && t.category.isNotBlank()) category = t.category
+                                        if (linkedGoalId.isBlank() && t.linkedGoalId.isNotBlank()) linkedGoalId = t.linkedGoalId
+                                    }
+                                },
+                                label = { Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
+                    }
+                }
+
+                if (personalGoals.isNotEmpty()) {
+                    Text("Connect goal (optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "goal_none") {
+                            FilterChip(
+                                selected = linkedGoalId.isBlank(),
+                                onClick = { linkedGoalId = "" },
+                                label = { Text("None") }
+                            )
+                        }
+                        items(personalGoals, key = { it.id }) { g ->
+                            FilterChip(
+                                selected = linkedGoalId == g.id,
+                                onClick = {
+                                    if (linkedGoalId == g.id) {
+                                        linkedGoalId = ""
+                                    } else {
+                                        linkedGoalId = g.id
+                                        if (title.isBlank()) title = "Work on: ${g.title}".take(120)
+                                        if (category.isBlank() && g.category.isNotBlank()) category = g.category
+                                    }
+                                },
+                                label = { Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it.take(300) },
@@ -1354,12 +2282,122 @@ private fun AddScheduleEventDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val startMin = startHour * 60
-                    val endMin = ((startHour + durationHours) * 60).coerceAtMost(1440)
-                    onAdd(title.trim(), date.trim().ifBlank { SprintDateUtils.todayIso() }, startMin, endMin, notes.trim())
+                    val safeEnd = endMinute.coerceIn(startMinute + 15, 1440)
+                    onSave(
+                        title.trim(),
+                        date,
+                        startMinute,
+                        safeEnd,
+                        notes.trim(),
+                        category,
+                        linkedTodoId,
+                        linkedGoalId
+                    )
                 },
-                enabled = title.trim().isNotEmpty() && SprintDateUtils.parseOrNull(date) != null
-            ) { Text("Add") }
+                enabled = title.trim().isNotEmpty() && endMinute > startMinute
+            ) { Text(confirmLabel) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+
+    if (showDatePicker) {
+        SprintDatePickerDialog(
+            initialDateIso = date,
+            onDismiss = { showDatePicker = false },
+            onDateSelected = { picked -> date = picked }
+        )
+    }
+
+    if (showStartClock) {
+        SprintClockPickerDialog(
+            title = "Start time",
+            initialMinuteOfDay = startMinute,
+            onDismiss = { showStartClock = false },
+            onTimeSelected = { pickedMin ->
+                val prevDuration = (endMinute - startMinute).coerceIn(15, 8 * 60)
+                startMinute = pickedMin.coerceAtMost(1425)
+                endMinute = (startMinute + prevDuration).coerceAtMost(1440)
+            }
+        )
+    }
+
+    if (showEndClock) {
+        SprintClockPickerDialog(
+            title = "End time",
+            initialMinuteOfDay = endMinute.coerceAtMost(1439),
+            onDismiss = { showEndClock = false },
+            onTimeSelected = { pickedMin ->
+                endMinute = if (pickedMin <= startMinute) {
+                    (startMinute + 30).coerceAtMost(1440)
+                } else {
+                    pickedMin.coerceAtMost(1440)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TasksSharingDialog(
+    circleName: String,
+    currentMode: ShareMode,
+    currentSelectedUids: List<String>,
+    otherMembers: List<CircleMember>,
+    onDismiss: () -> Unit,
+    onSave: (ShareMode, List<String>) -> Unit
+) {
+    var mode by remember { mutableStateOf(currentMode) }
+    val selectedUids = remember { mutableStateListOf<String>().apply { addAll(currentSelectedUids) } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Task visibility in $circleName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Mutual & view-only: partners only see tasks you mark \"Visible to circle\", and they can never edit or tick your list.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ShareMode.entries.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { mode = option },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = mode == option, onClick = { mode = option })
+                        Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (mode == ShareMode.SELECTED && otherMembers.isNotEmpty()) {
+                    otherMembers.forEach { m ->
+                        val uid = m.memberUid()
+                        val checked = uid in selectedUids
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (checked) selectedUids.remove(uid) else selectedUids.add(uid)
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { if (it) selectedUids.add(uid) else selectedUids.remove(uid) }
+                            )
+                            Text(m.displayName, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(mode, selectedUids.toList()) }) {
+                Text("Apply")
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

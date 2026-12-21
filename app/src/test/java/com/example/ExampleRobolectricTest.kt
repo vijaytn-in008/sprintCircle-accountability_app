@@ -137,8 +137,31 @@ class ExampleRobolectricTest {
         win = "Finished chapter 1"
       )
     )
-    store.addTodo("Pack gym bag", "2026-12-18")
-    store.addGoal("Finish 2 books", GoalPeriodType.MONTHLY, "2026-12")
+    store.addTodo("Pack gym bag", "2026-12-18", visibleToCircle = true, category = "HEALTH", linkedGoalId = "g_fit")
+    store.addScheduleEvent(
+      title = "Workout prep",
+      date = "2026-12-18",
+      startMinute = 420,
+      endMinute = 450,
+      notes = "Warmup",
+      category = "HEALTH",
+      linkedTodoId = "t1",
+      linkedGoalId = "g_fit"
+    )
+    store.addGoal(
+      title = "Finish 2 books",
+      periodType = GoalPeriodType.MONTHLY,
+      periodKey = "2026-12",
+      description = "Deep reading",
+      dueDate = "2026-12-30",
+      reminderDaysBefore = 4,
+      actionStep = "Read 15 mins",
+      milestones = listOf(
+        com.example.data.model.GoalMilestone(id = "m1", title = "Book 1", done = true),
+        com.example.data.model.GoalMilestone(id = "m2", title = "Book 2", done = false)
+      ),
+      category = "LEARNING"
+    )
 
     assertTrue(store.hasCoreDataToMigrate())
     assertTrue(store.hasExtendedDataToMigrate())
@@ -151,11 +174,134 @@ class ExampleRobolectricTest {
 
     val extSnapshot = store.snapshotExtendedData()
     assertEquals(1, extSnapshot.todos.size)
+    assertTrue(extSnapshot.todos.first().visibleToCircle)
+    assertEquals("HEALTH", extSnapshot.todos.first().category)
+    assertEquals("g_fit", extSnapshot.todos.first().linkedGoalId)
+    assertEquals(1, extSnapshot.scheduleEvents.size)
+    assertEquals("t1", extSnapshot.scheduleEvents.first().linkedTodoId)
     assertEquals(1, extSnapshot.goals.size)
+    assertEquals(4, extSnapshot.goals.first().reminderDaysBefore)
+    assertEquals("LEARNING", extSnapshot.goals.first().category)
+    assertEquals(50, extSnapshot.goals.first().effectiveProgress())
 
     store.clearAll()
     assertFalse(store.hasCoreDataToMigrate())
     assertFalse(store.hasExtendedDataToMigrate())
     assertEquals("Guest", store.getProfile().displayName)
+  }
+
+  @Test
+  fun encryptedPayloadCodec_roundTripsExtendedLogGoalTodoScheduleAndInteraction() {
+    val keyBytes = ByteArray(32) { (it + 1).toByte() }
+
+    val day = PersonalDay(
+      id = "2026-12-21",
+      date = "2026-12-21",
+      doneHabitIds = listOf("h1"),
+      freshness = 8,
+      dayRating = 9,
+      win = "Completed sprint block",
+      moodTag = "LOCKED_IN",
+      focusMinutes = 120,
+      sleepHours = 7.5,
+      blocker = "Too many notifications",
+      tomorrowFocus = "Ship milestone 1"
+    )
+    val encDay = com.example.security.EncryptedPayloadCodec.encryptPersonalDay("u1", keyBytes, day)
+    val decDay = com.example.security.EncryptedPayloadCodec.decryptPersonalDay("u1", keyBytes, day.copy(enc = encDay, moodTag = "", focusMinutes = null))
+    assertEquals("LOCKED_IN", decDay.moodTag)
+    assertEquals(120, decDay.focusMinutes)
+    assertEquals(7.5, decDay.sleepHours ?: 0.0, 0.01)
+    assertEquals("Too many notifications", decDay.blocker)
+    assertEquals("Ship milestone 1", decDay.tomorrowFocus)
+
+    val todo = com.example.data.model.PersonalTodo(
+      id = "t1",
+      title = "Draft architecture",
+      dueDate = "2026-12-22",
+      done = false,
+      visibleToCircle = true,
+      category = "WORK",
+      linkedGoalId = "g1"
+    )
+    val encTodo = com.example.security.EncryptedPayloadCodec.encryptPersonalTodo("u1", keyBytes, todo)
+    val decTodo = com.example.security.EncryptedPayloadCodec.decryptPersonalTodo(
+      "u1",
+      keyBytes,
+      com.example.data.model.PersonalTodo(id = "t1", enc = encTodo)
+    )
+    assertEquals("Draft architecture", decTodo.title)
+    assertEquals("WORK", decTodo.category)
+    assertEquals("g1", decTodo.linkedGoalId)
+    assertTrue(decTodo.visibleToCircle)
+
+    val event = com.example.data.model.ScheduleEvent(
+      id = "e1",
+      title = "Focus block",
+      date = "2026-12-22",
+      startMinute = 540,
+      endMinute = 630,
+      notes = "No phone",
+      category = "WORK",
+      linkedTodoId = "t1",
+      linkedGoalId = "g1"
+    )
+    val encEvent = com.example.security.EncryptedPayloadCodec.encryptScheduleEvent("u1", keyBytes, event)
+    val decEvent = com.example.security.EncryptedPayloadCodec.decryptScheduleEvent(
+      "u1",
+      keyBytes,
+      com.example.data.model.ScheduleEvent(id = "e1", enc = encEvent)
+    )
+    assertEquals("Focus block", decEvent.title)
+    assertEquals("WORK", decEvent.category)
+    assertEquals("t1", decEvent.linkedTodoId)
+    assertEquals("g1", decEvent.linkedGoalId)
+
+    val goal = com.example.data.model.PersonalGoal(
+      id = "g1",
+      title = "Launch beta",
+      periodType = "WEEKLY",
+      periodKey = "2026-W51",
+      progress = 50,
+      category = "WORK",
+      description = "End-to-end test ready",
+      dueDate = "2026-12-25",
+      reminderDaysBefore = 3,
+      actionStep = "Run test suite",
+      milestones = listOf(com.example.data.model.GoalMilestone("m1", "Build APK", done = true))
+    )
+    val encGoal = com.example.security.EncryptedPayloadCodec.encryptPersonalGoal("u1", keyBytes, goal)
+    val decGoal = com.example.security.EncryptedPayloadCodec.decryptPersonalGoal(
+      "u1",
+      keyBytes,
+      com.example.data.model.PersonalGoal(id = "g1", enc = encGoal)
+    )
+    assertEquals("WORK", decGoal.category)
+    assertEquals("End-to-end test ready", decGoal.description)
+    assertEquals("2026-12-25", decGoal.dueDate)
+    assertEquals(3, decGoal.reminderDaysBefore)
+    assertEquals(1, decGoal.milestones.size)
+    assertEquals("Build APK", decGoal.milestones.first().title)
+
+    val interaction = com.example.data.model.PartnerInteraction(
+      id = "i1",
+      circleId = "c1",
+      senderUid = "u1",
+      senderName = "Vijay",
+      recipientUid = "u2",
+      recipientName = "Alex",
+      kind = com.example.data.model.PartnerInteractionKind.QUESTION.name,
+      templateId = "q_started_task",
+      promptText = "Did you start today's top task?",
+      status = com.example.data.model.PartnerInteractionStatus.SENT.name
+    )
+    val encInteraction = com.example.security.EncryptedPayloadCodec.encryptPartnerInteraction("c1", keyBytes, interaction)
+    val decInteraction = com.example.security.EncryptedPayloadCodec.decryptPartnerInteraction(
+      "c1",
+      keyBytes,
+      interaction.copy(promptText = "", enc = encInteraction)
+    )
+    assertEquals("Did you start today's top task?", decInteraction.promptText)
+    assertEquals("Vijay", decInteraction.senderName)
   }
 }

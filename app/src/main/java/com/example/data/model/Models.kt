@@ -136,6 +136,11 @@ data class PersonalDay(
     val freshness: Int? = null,
     val dayRating: Int? = null,
     val win: String = "",
+    val moodTag: String = "",
+    val focusMinutes: Int? = null,
+    val sleepHours: Double? = null,
+    val blocker: String = "",
+    val tomorrowFocus: String = "",
     val enc: String? = null,
     val updatedAt: Timestamp? = null
 )
@@ -184,6 +189,8 @@ data class CircleMember(
     val shareGoalsWith: List<String> = emptyList(),
     val shareReviews: String = ShareMode.NONE.name,
     val shareReviewsWith: List<String> = emptyList(),
+    val shareTasks: String = ShareMode.NONE.name,
+    val shareTasksWith: List<String> = emptyList(),
     val shareSchedule: String = "NONE",
     val shareScheduleAudience: String = ShareMode.NONE.name,
     val shareScheduleWith: List<String> = emptyList(),
@@ -198,6 +205,7 @@ data class CircleMember(
     fun reflectionsShareMode(): ShareMode = ShareMode.fromRaw(shareReflections)
     fun goalsShareMode(): ShareMode = ShareMode.fromRaw(shareGoals)
     fun reviewsShareMode(): ShareMode = ShareMode.fromRaw(shareReviews)
+    fun tasksShareMode(): ShareMode = ShareMode.fromRaw(shareTasks)
     fun scheduleShareMode(): ScheduleShareMode = ScheduleShareMode.fromRaw(shareSchedule)
     fun scheduleAudienceMode(): ShareMode = ShareMode.fromRaw(shareScheduleAudience)
 
@@ -225,6 +233,12 @@ data class CircleMember(
         ShareMode.NONE -> false
     }
 
+    fun sharesTasksWith(targetUid: String): Boolean = when (tasksShareMode()) {
+        ShareMode.ALL -> true
+        ShareMode.SELECTED -> targetUid in shareTasksWith
+        ShareMode.NONE -> false
+    }
+
     fun sharesScheduleWith(targetUid: String): Boolean {
         if (scheduleShareMode() == ScheduleShareMode.NONE) return false
         return when (scheduleAudienceMode()) {
@@ -249,6 +263,10 @@ data class CircleMember(
     fun sharesAnyReviews(): Boolean =
         reviewsShareMode() == ShareMode.ALL ||
             (reviewsShareMode() == ShareMode.SELECTED && shareReviewsWith.isNotEmpty())
+
+    fun sharesAnyTasks(): Boolean =
+        tasksShareMode() == ShareMode.ALL ||
+            (tasksShareMode() == ShareMode.SELECTED && shareTasksWith.isNotEmpty())
 
     fun sharesAnySchedule(): Boolean =
         scheduleShareMode() != ScheduleShareMode.NONE && (
@@ -466,6 +484,11 @@ data class PublishedReflection(
     val freshness: Int? = null,
     val dayRating: Int? = null,
     val win: String = "",
+    val moodTag: String = "",
+    val focusMinutes: Int? = null,
+    val sleepHours: Double? = null,
+    val blocker: String = "",
+    val tomorrowFocus: String = "",
     val enc: String? = null,
     val updatedAt: Timestamp? = null
 )

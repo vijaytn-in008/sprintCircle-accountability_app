@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.AppConfig
 import com.example.data.model.AppUsageEntry
+import com.example.data.model.GoalMilestone
 import com.example.data.model.GoalPeriodType
 import com.example.data.model.HabitPrivacy
 import com.example.data.model.HabitType
@@ -265,7 +266,12 @@ class LocalGuestStore private constructor(context: Context) {
             doneHabitIds = day.doneHabitIds.distinct().take(100),
             freshness = day.freshness?.coerceIn(1, 10),
             dayRating = day.dayRating?.coerceIn(1, 10),
-            win = day.win.take(300)
+            win = day.win.take(300),
+            moodTag = day.moodTag.take(40),
+            focusMinutes = day.focusMinutes?.coerceIn(0, 720),
+            sleepHours = day.sleepHours?.coerceIn(0.0, 24.0),
+            blocker = day.blocker.take(200),
+            tomorrowFocus = day.tomorrowFocus.take(200)
         )
         map[clean.date] = clean
         writeDaysLocked(sprintId, map)
@@ -379,21 +385,59 @@ class LocalGuestStore private constructor(context: Context) {
 
     fun getTodos(): List<PersonalTodo> = synchronized(lock) { readTodosLocked() }
 
-    fun addTodo(title: String, dueDate: String?): List<PersonalTodo> = synchronized(lock) {
+    fun addTodo(
+        title: String,
+        dueDate: String?,
+        visibleToCircle: Boolean = false,
+        category: String = "",
+        linkedGoalId: String = ""
+    ): List<PersonalTodo> = synchronized(lock) {
         val current = readTodosLocked()
         val item = PersonalTodo(
             id = "guest_todo_${UUID.randomUUID().toString().take(8)}",
             title = title.trim().take(140),
             dueDate = dueDate?.trim()?.ifBlank { null },
-            done = false
+            done = false,
+            visibleToCircle = visibleToCircle,
+            category = category.trim().take(40),
+            linkedGoalId = linkedGoalId.trim()
         )
         val updated = listOf(item) + current
         writeTodosLocked(updated)
         updated
     }
 
+    fun updateTodo(
+        todoId: String,
+        title: String,
+        dueDate: String?,
+        visibleToCircle: Boolean,
+        category: String = "",
+        linkedGoalId: String = ""
+    ): List<PersonalTodo> = synchronized(lock) {
+        val updated = readTodosLocked().map {
+            if (it.id == todoId) {
+                it.copy(
+                    title = title.trim().take(140),
+                    dueDate = dueDate?.trim()?.ifBlank { null },
+                    visibleToCircle = visibleToCircle,
+                    category = category.trim().take(40),
+                    linkedGoalId = linkedGoalId.trim()
+                )
+            } else it
+        }
+        writeTodosLocked(updated)
+        updated
+    }
+
     fun toggleTodo(todoId: String, done: Boolean): List<PersonalTodo> = synchronized(lock) {
         val updated = readTodosLocked().map { if (it.id == todoId) it.copy(done = done) else it }
+        writeTodosLocked(updated)
+        updated
+    }
+
+    fun setTodoVisibleToCircle(todoId: String, visible: Boolean): List<PersonalTodo> = synchronized(lock) {
+        val updated = readTodosLocked().map { if (it.id == todoId) it.copy(visibleToCircle = visible) else it }
         writeTodosLocked(updated)
         updated
     }
@@ -413,7 +457,10 @@ class LocalGuestStore private constructor(context: Context) {
         date: String,
         startMinute: Int,
         endMinute: Int,
-        notes: String
+        notes: String,
+        category: String = "",
+        linkedTodoId: String = "",
+        linkedGoalId: String = ""
     ): List<ScheduleEvent> = synchronized(lock) {
         val safeStart = startMinute.coerceIn(0, 1438)
         val safeEnd = endMinute.coerceIn(safeStart + 1, 1439)
@@ -423,10 +470,44 @@ class LocalGuestStore private constructor(context: Context) {
             date = date,
             startMinute = safeStart,
             endMinute = safeEnd,
-            notes = notes.trim().take(240)
+            notes = notes.trim().take(240),
+            category = category.trim().take(40),
+            linkedTodoId = linkedTodoId.trim(),
+            linkedGoalId = linkedGoalId.trim()
         )
         val updated = (readScheduleLocked() + event)
             .sortedWith(compareBy<ScheduleEvent> { it.date }.thenBy { it.startMinute })
+        writeScheduleLocked(updated)
+        updated
+    }
+
+    fun updateScheduleEvent(
+        eventId: String,
+        title: String,
+        date: String,
+        startMinute: Int,
+        endMinute: Int,
+        notes: String,
+        category: String = "",
+        linkedTodoId: String = "",
+        linkedGoalId: String = ""
+    ): List<ScheduleEvent> = synchronized(lock) {
+        val safeStart = startMinute.coerceIn(0, 1438)
+        val safeEnd = endMinute.coerceIn(safeStart + 1, 1439)
+        val updated = readScheduleLocked().map { ev ->
+            if (ev.id == eventId) {
+                ev.copy(
+                    title = title.trim().take(120),
+                    date = date,
+                    startMinute = safeStart,
+                    endMinute = safeEnd,
+                    notes = notes.trim().take(240),
+                    category = category.trim().take(40),
+                    linkedTodoId = linkedTodoId.trim(),
+                    linkedGoalId = linkedGoalId.trim()
+                )
+            } else ev
+        }.sortedWith(compareBy<ScheduleEvent> { it.date }.thenBy { it.startMinute })
         writeScheduleLocked(updated)
         updated
     }
@@ -440,15 +521,38 @@ class LocalGuestStore private constructor(context: Context) {
 
     fun getGoals(): List<PersonalGoal> = synchronized(lock) { readGoalsLocked() }
 
-    fun addGoal(title: String, periodType: GoalPeriodType, periodKey: String): List<PersonalGoal> = synchronized(lock) {
+    fun addGoal(
+        title: String,
+        periodType: GoalPeriodType,
+        periodKey: String,
+        description: String = "",
+        dueDate: String? = null,
+        reminderDaysBefore: Int = 3,
+        actionStep: String = "",
+        milestones: List<GoalMilestone> = emptyList(),
+        category: String = ""
+    ): List<PersonalGoal> = synchronized(lock) {
         val goal = PersonalGoal(
             id = "guest_goal_${UUID.randomUUID().toString().take(8)}",
             title = title.trim().take(140),
             periodType = periodType.name,
             periodKey = periodKey,
-            progress = 0
+            progress = 0,
+            category = category.trim().take(40),
+            description = description.trim().take(300),
+            dueDate = dueDate?.trim()?.ifBlank { null },
+            reminderDaysBefore = reminderDaysBefore.coerceIn(0, 14),
+            actionStep = actionStep.trim().take(140),
+            milestones = milestones
         )
         val updated = listOf(goal) + readGoalsLocked()
+        writeGoalsLocked(updated)
+        updated
+    }
+
+    fun updateGoal(updatedGoal: PersonalGoal): List<PersonalGoal> = synchronized(lock) {
+        val clamped = updatedGoal.copy(progress = updatedGoal.effectiveProgress())
+        val updated = readGoalsLocked().map { if (it.id == clamped.id) clamped else it }
         writeGoalsLocked(updated)
         updated
     }
@@ -475,7 +579,9 @@ class LocalGuestStore private constructor(context: Context) {
         periodKey: String,
         wins: String,
         misses: String,
-        nextFocus: String
+        nextFocus: String,
+        energyScore: Int? = null,
+        lesson: String = ""
     ): List<PeriodReview> = synchronized(lock) {
         val docId = "${periodType.name.lowercase()}_$periodKey"
         val model = PeriodReview(
@@ -484,7 +590,9 @@ class LocalGuestStore private constructor(context: Context) {
             periodKey = periodKey,
             wins = wins.trim().take(600),
             misses = misses.trim().take(600),
-            nextFocus = nextFocus.trim().take(600)
+            nextFocus = nextFocus.trim().take(600),
+            energyScore = energyScore?.coerceIn(1, 10),
+            lesson = lesson.trim().take(400)
         )
         val current = readReviewsLocked().filter { it.id != docId }
         val updated = (listOf(model) + current).sortedByDescending { it.periodKey }
@@ -667,13 +775,20 @@ class LocalGuestStore private constructor(context: Context) {
                 val doneList = (0 until doneArr.length()).map { doneArr.getString(it) }
                 val freshness = if (j.has("freshness") && !j.isNull("freshness")) j.getInt("freshness") else null
                 val rating = if (j.has("dayRating") && !j.isNull("dayRating")) j.getInt("dayRating") else null
+                val focusMin = if (j.has("focusMinutes") && !j.isNull("focusMinutes")) j.getInt("focusMinutes") else null
+                val sleepHrs = if (j.has("sleepHours") && !j.isNull("sleepHours")) j.getDouble("sleepHours") else null
                 map[date] = PersonalDay(
                     id = date,
                     date = date,
                     doneHabitIds = doneList,
                     freshness = freshness,
                     dayRating = rating,
-                    win = j.optString("win", "")
+                    win = j.optString("win", ""),
+                    moodTag = j.optString("moodTag", ""),
+                    focusMinutes = focusMin,
+                    sleepHours = sleepHrs,
+                    blocker = j.optString("blocker", ""),
+                    tomorrowFocus = j.optString("tomorrowFocus", "")
                 )
             }
             map
@@ -689,6 +804,11 @@ class LocalGuestStore private constructor(context: Context) {
                 .put("freshness", d.freshness ?: JSONObject.NULL)
                 .put("dayRating", d.dayRating ?: JSONObject.NULL)
                 .put("win", d.win)
+                .put("moodTag", d.moodTag)
+                .put("focusMinutes", d.focusMinutes ?: JSONObject.NULL)
+                .put("sleepHours", d.sleepHours ?: JSONObject.NULL)
+                .put("blocker", d.blocker)
+                .put("tomorrowFocus", d.tomorrowFocus)
             root.put(date, j)
         }
         prefs.edit().putString(keyDays(sprintId), root.toString()).commit()
@@ -704,7 +824,10 @@ class LocalGuestStore private constructor(context: Context) {
                     id = j.getString("id"),
                     title = j.optString("title", ""),
                     dueDate = j.optString("dueDate", "").ifBlank { null },
-                    done = j.optBoolean("done", false)
+                    done = j.optBoolean("done", false),
+                    visibleToCircle = j.optBoolean("visibleToCircle", false),
+                    category = j.optString("category", ""),
+                    linkedGoalId = j.optString("linkedGoalId", "")
                 )
             }
         }.getOrDefault(emptyList())
@@ -719,6 +842,9 @@ class LocalGuestStore private constructor(context: Context) {
                     .put("title", t.title)
                     .put("dueDate", t.dueDate ?: "")
                     .put("done", t.done)
+                    .put("visibleToCircle", t.visibleToCircle)
+                    .put("category", t.category)
+                    .put("linkedGoalId", t.linkedGoalId)
             )
         }
         prefs.edit().putString(KEY_TODOS, arr.toString()).commit()
@@ -736,7 +862,10 @@ class LocalGuestStore private constructor(context: Context) {
                     date = j.optString("date", SprintDateUtils.todayIso()),
                     startMinute = j.optInt("startMinute", 540),
                     endMinute = j.optInt("endMinute", 600),
-                    notes = j.optString("notes", "")
+                    notes = j.optString("notes", ""),
+                    category = j.optString("category", ""),
+                    linkedTodoId = j.optString("linkedTodoId", ""),
+                    linkedGoalId = j.optString("linkedGoalId", "")
                 )
             }
         }.getOrDefault(emptyList())
@@ -753,6 +882,9 @@ class LocalGuestStore private constructor(context: Context) {
                     .put("startMinute", e.startMinute)
                     .put("endMinute", e.endMinute)
                     .put("notes", e.notes)
+                    .put("category", e.category)
+                    .put("linkedTodoId", e.linkedTodoId)
+                    .put("linkedGoalId", e.linkedGoalId)
             )
         }
         prefs.edit().putString(KEY_SCHEDULE, arr.toString()).commit()
@@ -764,12 +896,29 @@ class LocalGuestStore private constructor(context: Context) {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
                 val j = arr.getJSONObject(i)
+                val mArr = j.optJSONArray("milestones") ?: JSONArray()
+                val milestones = (0 until mArr.length()).mapNotNull { idx ->
+                    val mo = mArr.optJSONObject(idx) ?: return@mapNotNull null
+                    val mTitle = mo.optString("title").trim()
+                    if (mTitle.isEmpty()) return@mapNotNull null
+                    GoalMilestone(
+                        id = mo.optString("id").ifBlank { "m_$idx" },
+                        title = mTitle,
+                        done = mo.optBoolean("done", false)
+                    )
+                }
                 PersonalGoal(
                     id = j.getString("id"),
                     title = j.optString("title", ""),
                     periodType = j.optString("periodType", GoalPeriodType.WEEKLY.name),
                     periodKey = j.optString("periodKey", ""),
-                    progress = j.optInt("progress", 0)
+                    progress = j.optInt("progress", 0),
+                    category = j.optString("category", ""),
+                    description = j.optString("description", ""),
+                    dueDate = j.optString("dueDate", "").ifBlank { null },
+                    reminderDaysBefore = j.optInt("reminderDaysBefore", 3).coerceIn(0, 14),
+                    actionStep = j.optString("actionStep", ""),
+                    milestones = milestones
                 )
             }
         }.getOrDefault(emptyList())
@@ -778,13 +927,28 @@ class LocalGuestStore private constructor(context: Context) {
     private fun writeGoalsLocked(list: List<PersonalGoal>) {
         val arr = JSONArray()
         list.forEach { g ->
+            val mArr = JSONArray()
+            g.milestones.forEach { m ->
+                mArr.put(
+                    JSONObject()
+                        .put("id", m.id)
+                        .put("title", m.title)
+                        .put("done", m.done)
+                )
+            }
             arr.put(
                 JSONObject()
                     .put("id", g.id)
                     .put("title", g.title)
                     .put("periodType", g.periodType)
                     .put("periodKey", g.periodKey)
-                    .put("progress", g.progress)
+                    .put("progress", g.effectiveProgress())
+                    .put("category", g.category)
+                    .put("description", g.description)
+                    .put("dueDate", g.dueDate ?: "")
+                    .put("reminderDaysBefore", g.reminderDaysBefore)
+                    .put("actionStep", g.actionStep)
+                    .put("milestones", mArr)
             )
         }
         prefs.edit().putString(KEY_GOALS, arr.toString()).commit()
@@ -796,13 +960,16 @@ class LocalGuestStore private constructor(context: Context) {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
                 val j = arr.getJSONObject(i)
+                val energy = if (j.has("energyScore") && !j.isNull("energyScore")) j.getInt("energyScore") else null
                 PeriodReview(
                     id = j.getString("id"),
                     periodType = j.optString("periodType", GoalPeriodType.WEEKLY.name),
                     periodKey = j.optString("periodKey", ""),
                     wins = j.optString("wins", ""),
                     misses = j.optString("misses", ""),
-                    nextFocus = j.optString("nextFocus", "")
+                    nextFocus = j.optString("nextFocus", ""),
+                    energyScore = energy,
+                    lesson = j.optString("lesson", "")
                 )
             }
         }.getOrDefault(emptyList())
@@ -819,6 +986,8 @@ class LocalGuestStore private constructor(context: Context) {
                     .put("wins", r.wins)
                     .put("misses", r.misses)
                     .put("nextFocus", r.nextFocus)
+                    .put("energyScore", r.energyScore ?: JSONObject.NULL)
+                    .put("lesson", r.lesson)
             )
         }
         prefs.edit().putString(KEY_REVIEWS, arr.toString()).commit()

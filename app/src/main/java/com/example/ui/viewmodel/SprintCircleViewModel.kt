@@ -1524,6 +1524,11 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         freshness: Int?,
         dayRating: Int?,
         win: String,
+        moodTag: String = "",
+        focusMinutes: Int? = null,
+        sleepHours: Double? = null,
+        blocker: String = "",
+        tomorrowFocus: String = "",
         date: String = _uiState.value.selectedDate
     ) {
         val state = _uiState.value
@@ -1534,7 +1539,12 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
             date = date,
             freshness = freshness,
             dayRating = dayRating,
-            win = win.take(300)
+            win = win.take(300),
+            moodTag = moodTag.take(40),
+            focusMinutes = focusMinutes?.coerceIn(0, 720),
+            sleepHours = sleepHours?.coerceIn(0.0, 24.0),
+            blocker = blocker.take(200),
+            tomorrowFocus = tomorrowFocus.take(200)
         )
         _uiState.update { it.copy(myDays = it.myDays + (date to updated)) }
         if (state.isGuest) {

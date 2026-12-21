@@ -2,10 +2,9 @@ package com.example
 
 object AppConfig {
     /**
-     * Optional GitHub Releases URL (e.g., https://github.com/<user>/<repo>/releases/latest)
-     * for first-time installs and fallback update checks. Leave blank until published.
+     * GitHub Releases URL for first-time sideload installs, invite messages, and fallback update checks.
      */
-    const val GITHUB_RELEASES_URL = ""
+    const val GITHUB_RELEASES_URL = "https://github.com/vijaytn-in008/sprintCircle-accountability_app/releases/latest"
 
     fun isSafeHttpsUrl(url: String?): Boolean {
         val trimmed = url?.trim().orEmpty()
