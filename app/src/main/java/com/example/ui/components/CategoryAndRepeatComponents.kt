@@ -17,12 +17,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Work
@@ -54,6 +59,11 @@ fun appCategoryIcon(raw: String?): ImageVector = when (AppCategory.fromRaw(raw))
     AppCategory.PERSONAL -> Icons.Rounded.Person
     AppCategory.MEETINGS -> Icons.Rounded.Event
     AppCategory.PLAYING -> Icons.Rounded.SportsEsports
+    AppCategory.TRAVEL -> Icons.Rounded.DirectionsCar
+    AppCategory.REST -> Icons.Rounded.Bedtime
+    AppCategory.FOOD -> Icons.Rounded.Restaurant
+    AppCategory.HOME -> Icons.Rounded.Home
+    AppCategory.FINANCE -> Icons.Rounded.AccountBalanceWallet
     AppCategory.QUITTING -> Icons.Rounded.Block
     null -> Icons.Rounded.Person
 }
@@ -66,6 +76,11 @@ fun appCategoryTint(raw: String?): Color = when (AppCategory.fromRaw(raw)) {
     AppCategory.PERSONAL -> Color(0xFF2DD4BF)
     AppCategory.MEETINGS -> Color(0xFFA78BFA)
     AppCategory.PLAYING -> Color(0xFFF472B6)
+    AppCategory.TRAVEL -> Color(0xFF38BDF8)
+    AppCategory.REST -> Color(0xFF818CF8)
+    AppCategory.FOOD -> Color(0xFF4ADE80)
+    AppCategory.HOME -> Color(0xFFFBBF24)
+    AppCategory.FINANCE -> Color(0xFF34D399)
     AppCategory.QUITTING -> Color(0xFFF87171)
     null -> Color(0xFF94A3B8)
 }

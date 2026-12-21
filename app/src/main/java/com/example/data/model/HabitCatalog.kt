@@ -93,6 +93,11 @@ enum class AppCategory(val code: String, val label: String) {
     PERSONAL("PERSONAL", "Personal"),
     MEETINGS("MEETINGS", "Meetings"),
     PLAYING("PLAYING", "Playing"),
+    TRAVEL("TRAVEL", "Travel"),
+    REST("REST", "Rest"),
+    FOOD("FOOD", "Food"),
+    HOME("HOME", "Home"),
+    FINANCE("FINANCE", "Finance"),
     QUITTING("QUITTING", "Quitting");
 
     companion object {
@@ -104,9 +109,14 @@ enum class AppCategory(val code: String, val label: String) {
                 "STUDIES", "STUDY", "LEARNING" -> STUDIES
                 "WORK" -> WORK
                 "PEOPLE", "SOCIAL" -> PEOPLE
-                "PERSONAL", "HOME", "FINANCE", "ERRANDS", "MIND" -> PERSONAL
+                "PERSONAL", "ERRANDS", "MIND" -> PERSONAL
                 "MEETINGS", "MEETING" -> MEETINGS
                 "PLAYING", "PLAY", "CREATIVE", "HOBBY" -> PLAYING
+                "TRAVEL", "COMMUTE", "TRIP" -> TRAVEL
+                "REST", "SLEEP", "BREAK", "RELAX" -> REST
+                "FOOD", "MEAL", "MEALS", "EAT", "COOK", "COOKING" -> FOOD
+                "HOME", "CHORES", "CLEAN", "CLEANING" -> HOME
+                "FINANCE", "MONEY", "BUDGET" -> FINANCE
                 "QUITTING", "QUIT" -> QUITTING
                 else -> entries.firstOrNull { it.code == norm }
             }
@@ -178,6 +188,31 @@ object HabitCatalog {
         HabitTemplate("pl_music", "Practice music", AppCategory.PLAYING, defaultTarget = "20 min", identity = "Creative"),
         HabitTemplate("pl_draw", "Draw / sketch", AppCategory.PLAYING, defaultTarget = "20 min", identity = "Artist"),
         HabitTemplate("pl_hobby", "Hobby time", AppCategory.PLAYING, defaultTarget = "30 min", identity = "Balanced"),
+
+        // Travel
+        HabitTemplate("tr_commute", "Leave on time", AppCategory.TRAVEL, identity = "Punctual", repeatType = RepeatType.WEEKDAYS),
+        HabitTemplate("tr_pack", "Pack bag night before", AppCategory.TRAVEL, defaultTarget = "5 min", identity = "Prepared"),
+        HabitTemplate("tr_trip", "Plan upcoming trip", AppCategory.TRAVEL, defaultTarget = "15 min", identity = "Organized", repeatType = RepeatType.WEEKENDS),
+
+        // Rest
+        HabitTemplate("re_nap", "Short rest / break", AppCategory.REST, defaultTarget = "15 min", identity = "Balanced"),
+        HabitTemplate("re_winddown", "Evening wind-down", AppCategory.REST, defaultTarget = "20 min", identity = "Rested"),
+        HabitTemplate("re_unplug", "Unplug from work", AppCategory.REST, identity = "Present"),
+
+        // Food
+        HabitTemplate("fd_cook", "Cook a healthy meal", AppCategory.FOOD, defaultTarget = "30 min", identity = "Nourished"),
+        HabitTemplate("fd_breakfast", "Eat breakfast", AppCategory.FOOD, identity = "Energized"),
+        HabitTemplate("fd_prep", "Prep meals", AppCategory.FOOD, defaultTarget = "30 min", identity = "Prepared", repeatType = RepeatType.WEEKENDS),
+
+        // Home
+        HabitTemplate("hm_clean", "Quick clean-up", AppCategory.HOME, defaultTarget = "15 min", identity = "Tidy"),
+        HabitTemplate("hm_laundry", "Laundry / dishes", AppCategory.HOME, identity = "Responsible"),
+        HabitTemplate("hm_errands", "Home errands", AppCategory.HOME, repeatType = RepeatType.WEEKENDS),
+
+        // Finance
+        HabitTemplate("fi_log", "Log daily spending", AppCategory.FINANCE, defaultTarget = "5 min", identity = "Mindful spender"),
+        HabitTemplate("fi_save", "Save / invest check", AppCategory.FINANCE, defaultTarget = "10 min", identity = "Builder", repeatType = RepeatType.WEEKENDS),
+        HabitTemplate("fi_bills", "Review bills", AppCategory.FINANCE, defaultTarget = "10 min", identity = "Organized", repeatType = RepeatType.SPECIFIC_DAYS, repeatDays = listOf(7)),
 
         // Quitting
         HabitTemplate("q_scroll", "No doomscrolling", AppCategory.QUITTING, type = HabitType.TO_QUIT, identity = "Present"),
