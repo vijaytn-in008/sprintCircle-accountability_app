@@ -86,6 +86,9 @@ import com.example.data.model.ShareMode
 import com.example.data.model.SprintDateUtils
 import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CategoryChipRow
+import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.QuickCheerReactionRow
 import com.example.ui.components.SprintClockPickerDialog
 import com.example.ui.components.SprintDatePickerDialog
 import com.example.ui.components.SprintDivider
@@ -132,6 +135,7 @@ fun GoalsScreen(
     onToggleGoalMilestone: (PersonalGoal, String) -> Unit = { _, _ -> },
     onUpdateGoalProgress: (goalId: String, progress: Int) -> Unit,
     onDeleteGoal: (goalId: String) -> Unit,
+    onQuickCheer: (circleId: String, ownerUid: String, date: String, emoji: String) -> Unit = { _, _, _, _ -> },
     onScheduleTimeForGoal: (title: String, date: String, startMinute: Int, endMinute: Int, notes: String, category: String, linkedTodoId: String, linkedGoalId: String) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSavePeriodReview: (
         periodType: GoalPeriodType,
@@ -194,8 +198,8 @@ fun GoalsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Header + Weekly/Monthly Segmented Control + Circle/Member Selector
             item(key = "goals_header") {
@@ -436,24 +440,12 @@ fun GoalsScreen(
                             title = "${periodType.label} Objectives",
                             trailingText = "${myFilteredGoals.size} active"
                         )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            item(key = "cat_all") {
-                                FilterChip(
-                                    selected = selectedCategoryFilter.isBlank(),
-                                    onClick = { selectedCategoryFilter = "" },
-                                    label = { Text("All") }
-                                )
-                            }
-                            items(AccountabilityPresets.CATEGORIES, key = { it.first }) { (code, label) ->
-                                FilterChip(
-                                    selected = selectedCategoryFilter == code,
-                                    onClick = {
-                                        selectedCategoryFilter = if (selectedCategoryFilter == code) "" else code
-                                    },
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
+                        CategoryChipRow(
+                            selectedCode = selectedCategoryFilter,
+                            onSelect = { selectedCategoryFilter = it },
+                            includeAllOption = true,
+                            allLabel = "All"
+                        )
                         if (myFilteredGoals.isEmpty()) {
                             SprintSurface(modifier = Modifier.fillMaxWidth()) {
                                 SprintEmptyState(
@@ -509,6 +501,19 @@ fun GoalsScreen(
                 item(key = "peer_goals_card") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SprintSectionHeader(title = "${selectedPeer.displayName}'s ${periodType.label} Goals")
+                        if (activeCircle != null) {
+                            SprintSurface(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                QuickCheerReactionRow(
+                                    partnerName = selectedPeer.displayName,
+                                    onReact = { emoji ->
+                                        onQuickCheer(activeCircle.id, selectedPeer.memberUid(), todayIso, emoji)
+                                    }
+                                )
+                            }
+                        }
                         SprintSurface(modifier = Modifier.fillMaxWidth()) {
                             if (!goalsAccess.canView) {
                                 LockedBanner(
@@ -872,11 +877,7 @@ private fun EditableGoalCard(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (goal.category.isNotBlank()) {
                         item(key = "cat") {
-                            SprintStatusBadge(
-                                label = AccountabilityPresets.categoryLabel(goal.category),
-                                tint = tokens.accentSecondary,
-                                background = tokens.accentSubtle
-                            )
+                            CategoryIconBadge(goal.category)
                         }
                     }
                     item(key = "share") {
@@ -1270,22 +1271,10 @@ private fun GoalEditorDialog(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item(key = "cat_none") {
-                        FilterChip(
-                            selected = category.isBlank(),
-                            onClick = { category = "" },
-                            label = { Text("None") }
-                        )
-                    }
-                    items(AccountabilityPresets.CATEGORIES, key = { it.first }) { (code, label) ->
-                        FilterChip(
-                            selected = category == code,
-                            onClick = { category = if (category == code) "" else code },
-                            label = { Text(label) }
-                        )
-                    }
-                }
+                CategoryChipRow(
+                    selectedCode = category,
+                    onSelect = { category = it }
+                )
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it.take(300) },

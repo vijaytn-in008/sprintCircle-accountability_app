@@ -119,12 +119,18 @@ data class PersonalHabit(
     val privacy: String = HabitPrivacy.SHARED.name,
     val visibleToUids: List<String> = emptyList(),
     val sharedLocked: Boolean = false,
+    val category: String = "",
+    val repeatType: String = RepeatType.EVERYDAY.name,
+    val repeatDays: List<Int> = emptyList(),
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
     fun habitType(): HabitType = HabitType.fromRaw(type)
     fun habitPrivacy(): HabitPrivacy = if (sharedLocked) HabitPrivacy.SHARED else HabitPrivacy.fromRaw(privacy)
+    fun habitRepeatType(): RepeatType = RepeatType.fromRaw(repeatType, RepeatType.EVERYDAY)
+    fun appliesToDate(dateIso: String): Boolean =
+        RepeatScheduleHelper.matchesDate(repeatType, repeatDays, dateIso)
 }
 
 @Keep

@@ -25,8 +25,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -40,6 +44,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -77,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,13 +95,19 @@ import com.example.data.model.PersonalDay
 import com.example.data.model.PersonalGoal
 import com.example.data.model.PersonalHabit
 import com.example.data.model.PersonalSprint
+import com.example.data.model.RepeatType
 import com.example.data.model.SprintDateUtils
 import com.example.data.model.SprintStats
 import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CategoryChipRow
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.CircleMemberOption
+import com.example.ui.components.HabitTemplatePickerDialog
 import com.example.ui.components.HabitVisibilitySheet
 import com.example.ui.components.IncomingPartnerInteractionsCard
+import com.example.ui.components.RepeatBadge
+import com.example.ui.components.RepeatRuleSelector
 import com.example.ui.components.SprintCheckControl
 import com.example.ui.components.SprintDivider
 import com.example.ui.components.SprintEmptyState
@@ -126,8 +138,8 @@ fun TodayScreen(
     partnerHintName: String?,
     onSelectDate: (String) -> Unit,
     onToggleHabit: (String) -> Unit,
-    onQuickAddHabit: (name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
-    onUpdateHabit: (habitId: String, name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
+    onQuickAddHabit: (name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>, category: String, repeatType: String, repeatDays: List<Int>) -> Unit,
+    onUpdateHabit: (habitId: String, name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>, category: String, repeatType: String, repeatDays: List<Int>) -> Unit,
     onSetHabitPrivacy: (habitId: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
     onArchiveHabit: (habitId: String) -> Unit,
     onDeleteHabit: (habitId: String) -> Unit,
@@ -176,8 +188,13 @@ fun TodayScreen(
     var quickVisibleToUids by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var showQuickVisibilitySheet by remember { mutableStateOf(false) }
     var showMoreAddFields by rememberSaveable { mutableStateOf(false) }
+    var showMoreLogFields by rememberSaveable { mutableStateOf(false) }
     var quickIdentity by rememberSaveable { mutableStateOf("") }
     var quickTarget by rememberSaveable { mutableStateOf("") }
+    var quickCategory by rememberSaveable { mutableStateOf("") }
+    var quickRepeatType by rememberSaveable { mutableStateOf(RepeatType.EVERYDAY) }
+    var quickRepeatDays by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
+    var showTemplatePicker by remember { mutableStateOf(false) }
 
     // Edit habit & per-habit visibility sheet state
     var editingHabit by remember { mutableStateOf<PersonalHabit?>(null) }
@@ -238,8 +255,16 @@ fun TodayScreen(
         }
     }
 
-    val pursueHabits = remember(activeHabits) { activeHabits.filter { it.habitType() == HabitType.TO_PURSUE } }
-    val quitHabits = remember(activeHabits) { activeHabits.filter { it.habitType() == HabitType.TO_QUIT } }
+    val pursueHabits = remember(activeHabits, selectedDate) {
+        activeHabits
+            .filter { it.habitType() == HabitType.TO_PURSUE }
+            .sortedByDescending { it.appliesToDate(selectedDate) }
+    }
+    val quitHabits = remember(activeHabits, selectedDate) {
+        activeHabits
+            .filter { it.habitType() == HabitType.TO_QUIT }
+            .sortedByDescending { it.appliesToDate(selectedDate) }
+    }
     val doneTodayCount = remember(activeHabits, doneIds) { activeHabits.count { it.id in doneIds } }
 
     val greeting = remember {
@@ -289,8 +314,8 @@ fun TodayScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Personal Command Center Header
             item(key = "today_header") {
@@ -628,6 +653,28 @@ fun TodayScreen(
 
             // 4. Sleek Inline Quick-Add Habit Strip
             item(key = "quick_add_bar") {
+                val submitQuickHabit: () -> Unit = {
+                    if (quickName.trim().isNotEmpty()) {
+                        onQuickAddHabit(
+                            quickName.trim(),
+                            quickType,
+                            quickIdentity.trim(),
+                            quickTarget.trim(),
+                            quickPrivacy,
+                            quickVisibleToUids,
+                            quickCategory,
+                            quickRepeatType.name,
+                            quickRepeatDays
+                        )
+                        quickName = ""
+                        quickIdentity = ""
+                        quickTarget = ""
+                        quickCategory = ""
+                        quickRepeatType = RepeatType.EVERYDAY
+                        quickRepeatDays = emptyList()
+                        showMoreAddFields = false
+                    }
+                }
                 SprintSurface(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(12.dp)
@@ -643,6 +690,8 @@ fun TodayScreen(
                             placeholder = { Text("Quick-add habit…", color = tokens.textSecondary) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitQuickHabit() }),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("today_quick_add_input")
@@ -672,20 +721,7 @@ fun TodayScreen(
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .testTag("today_quick_add_submit")
-                                .clickable(enabled = quickName.trim().isNotEmpty()) {
-                                    onQuickAddHabit(
-                                        quickName.trim(),
-                                        quickType,
-                                        quickIdentity.trim(),
-                                        quickTarget.trim(),
-                                        quickPrivacy,
-                                        quickVisibleToUids
-                                    )
-                                    quickName = ""
-                                    quickIdentity = ""
-                                    quickTarget = ""
-                                    showMoreAddFields = false
-                                }
+                                .clickable(enabled = quickName.trim().isNotEmpty(), onClick = submitQuickHabit)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -699,31 +735,86 @@ fun TodayScreen(
 
                     Spacer(Modifier.height(8.dp))
 
-                    Row(
+                    LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
-                            selected = quickType == HabitType.TO_PURSUE,
-                            onClick = { quickType = HabitType.TO_PURSUE },
-                            label = { Text("To Pursue") },
-                            modifier = Modifier.testTag("quick_add_pursue_chip")
-                        )
-                        FilterChip(
-                            selected = quickType == HabitType.TO_QUIT,
-                            onClick = { quickType = HabitType.TO_QUIT },
-                            label = { Text("To Quit") },
-                            modifier = Modifier.testTag("quick_add_quit_chip")
-                        )
-                        Spacer(Modifier.weight(1f))
-                        TextButton(
-                            onClick = { showMoreAddFields = !showMoreAddFields },
-                            modifier = Modifier.testTag("quick_add_more_toggle")
-                        ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (showMoreAddFields) "Less" else "Details")
+                        item(key = "chip_pursue") {
+                            FilterChip(
+                                selected = quickType == HabitType.TO_PURSUE,
+                                onClick = { quickType = HabitType.TO_PURSUE },
+                                label = { Text("To Pursue", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("quick_add_pursue_chip")
+                            )
+                        }
+                        item(key = "chip_quit") {
+                            FilterChip(
+                                selected = quickType == HabitType.TO_QUIT,
+                                onClick = { quickType = HabitType.TO_QUIT },
+                                label = { Text("To Quit", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("quick_add_quit_chip")
+                            )
+                        }
+                        item(key = "chip_templates") {
+                            FilterChip(
+                                selected = false,
+                                onClick = { showTemplatePicker = true },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.GridView, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Templates", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("quick_add_templates_button")
+                            )
+                        }
+                        item(key = "chip_details") {
+                            FilterChip(
+                                selected = showMoreAddFields,
+                                onClick = { showMoreAddFields = !showMoreAddFields },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text(if (showMoreAddFields) "Less" else "Details", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("quick_add_more_toggle")
+                            )
+                        }
+                        item(key = "chip_ai") {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenAiCreator,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = tokens.accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        "Ask AI",
+                                        color = tokens.accent,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.testTag("today_open_ai_creator")
+                            )
+                        }
+                        item(key = "chip_import") {
+                            FilterChip(
+                                selected = false,
+                                onClick = onImportPdfClick,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("Import", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("today_import_file_button")
+                            )
                         }
                     }
 
@@ -736,6 +827,20 @@ fun TodayScreen(
                                 text = "Privacy: ${quickPrivacy.label} — ${quickPrivacy.description}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.textSecondary
+                            )
+                            Text("Category", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = tokens.textPrimary)
+                            CategoryChipRow(
+                                selectedCode = quickCategory,
+                                onSelect = { quickCategory = it }
+                            )
+                            RepeatRuleSelector(
+                                repeatType = quickRepeatType,
+                                repeatDays = quickRepeatDays,
+                                allowOnce = false,
+                                onChange = { rType, rDays ->
+                                    quickRepeatType = rType
+                                    quickRepeatDays = rDays
+                                }
                             )
                             OutlinedTextField(
                                 value = quickIdentity,
@@ -753,78 +858,6 @@ fun TodayScreen(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            color = tokens.accentSubtle,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, tokens.accent.copy(alpha = 0.25f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .testTag("today_open_ai_creator")
-                                .clickable(onClick = onOpenAiCreator)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = tokens.accent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Ask AI",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = tokens.accent,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = tokens.surfaceVariant,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, tokens.divider),
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .testTag("today_import_file_button")
-                                .clickable(onClick = onImportPdfClick)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = null,
-                                    tint = tokens.textPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Import file",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = tokens.textPrimary,
-                                    maxLines = 1
-                                )
-                            }
                         }
                     }
                 }
@@ -1032,105 +1065,7 @@ fun TodayScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(12.dp))
-
-                        // 2. Deep Focus & Sleep Hours
-                        Text("Deep Focus Time", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
-                        Spacer(Modifier.height(6.dp))
-                        val focusOptions = listOf(0 to "0m", 30 to "30m", 60 to "1h", 120 to "2h", 180 to "3h+")
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            focusOptions.forEach { (mins, label) ->
-                                val selected = focusMinutes == mins
-                                FilterChip(
-                                    selected = selected,
-                                    enabled = !isFutureDate,
-                                    onClick = {
-                                        focusMinutes = if (selected) null else mins
-                                        saveReflectionNow()
-                                    },
-                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) }
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Sleep Duration", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilterChip(
-                                    selected = false,
-                                    enabled = !isFutureDate,
-                                    onClick = {
-                                        val next = ((sleepHours ?: 7.5) - 0.5).coerceAtLeast(3.0)
-                                        sleepHours = next
-                                        saveReflectionNow()
-                                    },
-                                    label = { Text("−") }
-                                )
-                                Text(
-                                    text = sleepHours?.let { String.format("%.1fh", it) } ?: "—",
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontFamily = MonoFontFamily,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = tokens.accent
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    enabled = !isFutureDate,
-                                    onClick = {
-                                        val next = ((sleepHours ?: 7.0) + 0.5).coerceAtMost(12.0)
-                                        sleepHours = next
-                                        saveReflectionNow()
-                                    },
-                                    label = { Text("+") }
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(12.dp))
-
-                        // After-Sleep Freshness
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("After-Sleep Freshness", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
-                            Text(
-                                text = if (freshnessVal.roundToInt() in 1..10) "${freshnessVal.roundToInt()}/10" else "—",
-                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
-                                color = tokens.accent
-                            )
-                        }
-                        Slider(
-                            value = freshnessVal,
-                            enabled = !isFutureDate,
-                            onValueChange = { freshnessVal = it },
-                            onValueChangeFinished = { saveReflectionNow() },
-                            valueRange = 0f..10f,
-                            steps = 9,
-                            colors = SliderDefaults.colors(
-                                thumbColor = tokens.accent,
-                                activeTrackColor = tokens.accent,
-                                inactiveTrackColor = tokens.surfaceVariant
-                            ),
-                            modifier = Modifier.testTag("freshness_slider")
-                        )
-
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         // Overall Day Rating
                         Row(
@@ -1160,7 +1095,7 @@ fun TodayScreen(
                             modifier = Modifier.testTag("day_rating_slider")
                         )
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
 
                         OutlinedTextField(
                             value = winText,
@@ -1176,54 +1111,172 @@ fun TodayScreen(
                                 .testTag("small_daily_win_input")
                         )
 
-                        Spacer(Modifier.height(12.dp))
-
-                        Text("Main Blocker / Friction", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
                         Spacer(Modifier.height(6.dp))
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                        TextButton(
+                            onClick = { showMoreLogFields = !showMoreLogFields },
+                            modifier = Modifier.testTag("today_more_log_toggle")
                         ) {
-                            AccountabilityPresets.BLOCKER_TAGS.forEach { (_, label) ->
-                                val selected = blockerText == label
-                                FilterChip(
-                                    selected = selected,
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (showMoreLogFields) "Hide extra details"
+                                else "More check-in details (focus, sleep, blocker)"
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showMoreLogFields, enter = expandVertically() + fadeIn()) {
+                            Column(modifier = Modifier.padding(top = 6.dp)) {
+                                // Deep Focus & Sleep Hours
+                                Text("Deep Focus Time", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                                Spacer(Modifier.height(6.dp))
+                                val focusOptions = listOf(0 to "0m", 30 to "30m", 60 to "1h", 120 to "2h", 180 to "3h+")
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    focusOptions.forEach { (mins, label) ->
+                                        val selected = focusMinutes == mins
+                                        FilterChip(
+                                            selected = selected,
+                                            enabled = !isFutureDate,
+                                            onClick = {
+                                                focusMinutes = if (selected) null else mins
+                                                saveReflectionNow()
+                                            },
+                                            label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Sleep Duration", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = false,
+                                            enabled = !isFutureDate,
+                                            onClick = {
+                                                val next = ((sleepHours ?: 7.5) - 0.5).coerceAtLeast(3.0)
+                                                sleepHours = next
+                                                saveReflectionNow()
+                                            },
+                                            label = { Text("−") }
+                                        )
+                                        Text(
+                                            text = sleepHours?.let { String.format("%.1fh", it) } ?: "—",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = tokens.accent
+                                        )
+                                        FilterChip(
+                                            selected = false,
+                                            enabled = !isFutureDate,
+                                            onClick = {
+                                                val next = ((sleepHours ?: 7.0) + 0.5).coerceAtMost(12.0)
+                                                sleepHours = next
+                                                saveReflectionNow()
+                                            },
+                                            label = { Text("+") }
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+
+                                // After-Sleep Freshness
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("After-Sleep Freshness", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                                    Text(
+                                        text = if (freshnessVal.roundToInt() in 1..10) "${freshnessVal.roundToInt()}/10" else "—",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                        color = tokens.accent
+                                    )
+                                }
+                                Slider(
+                                    value = freshnessVal,
                                     enabled = !isFutureDate,
-                                    onClick = {
-                                        blockerText = if (selected) "" else label
-                                        saveReflectionNow()
-                                    },
-                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                    onValueChange = { freshnessVal = it },
+                                    onValueChangeFinished = { saveReflectionNow() },
+                                    valueRange = 0f..10f,
+                                    steps = 9,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = tokens.accent,
+                                        activeTrackColor = tokens.accent,
+                                        inactiveTrackColor = tokens.surfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag("freshness_slider")
+                                )
+
+                                Spacer(Modifier.height(10.dp))
+
+                                Text("Main Blocker / Friction", style = MaterialTheme.typography.labelLarge, color = tokens.textPrimary)
+                                Spacer(Modifier.height(6.dp))
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AccountabilityPresets.BLOCKER_TAGS.forEach { (_, label) ->
+                                        val selected = blockerText == label
+                                        FilterChip(
+                                            selected = selected,
+                                            enabled = !isFutureDate,
+                                            onClick = {
+                                                blockerText = if (selected) "" else label
+                                                saveReflectionNow()
+                                            },
+                                            label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedTextField(
+                                    value = blockerText,
+                                    enabled = !isFutureDate,
+                                    onValueChange = { blockerText = it.take(240) },
+                                    label = { Text("Blocker note (optional)") },
+                                    placeholder = { Text("What slowed you down today?") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Spacer(Modifier.height(12.dp))
+
+                                OutlinedTextField(
+                                    value = tomorrowFocusText,
+                                    enabled = !isFutureDate,
+                                    onValueChange = { tomorrowFocusText = it.take(240) },
+                                    label = { Text("Tomorrow's #1 Priority") },
+                                    placeholder = { Text("One concrete thing that would make tomorrow a win") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tomorrow_focus_input")
                                 )
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = blockerText,
-                            enabled = !isFutureDate,
-                            onValueChange = { blockerText = it.take(240) },
-                            label = { Text("Blocker note (optional)") },
-                            placeholder = { Text("What slowed you down today?") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Spacer(Modifier.height(12.dp))
-
-                        OutlinedTextField(
-                            value = tomorrowFocusText,
-                            enabled = !isFutureDate,
-                            onValueChange = { tomorrowFocusText = it.take(240) },
-                            label = { Text("Tomorrow's #1 Priority") },
-                            placeholder = { Text("One concrete thing that would make tomorrow a win") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("tomorrow_focus_input")
-                        )
                     }
                 }
             }
@@ -1235,8 +1288,8 @@ fun TodayScreen(
             habit = habit,
             memberOptions = circleMemberOptions,
             onDismiss = { editingHabit = null },
-            onSave = { name, type, identity, target, privacy, visibleToUids ->
-                onUpdateHabit(habit.id, name, type, identity, target, privacy, visibleToUids)
+            onSave = { name, type, identity, target, privacy, visibleToUids, category, repeatType, repeatDays ->
+                onUpdateHabit(habit.id, name, type, identity, target, privacy, visibleToUids, category, repeatType, repeatDays)
                 editingHabit = null
             },
             onArchive = {
@@ -1246,6 +1299,31 @@ fun TodayScreen(
             onDelete = {
                 onDeleteHabit(habit.id)
                 editingHabit = null
+            }
+        )
+    }
+
+    if (showTemplatePicker) {
+        HabitTemplatePickerDialog(
+            onDismiss = { showTemplatePicker = false },
+            onPickTemplate = { tpl ->
+                onQuickAddHabit(
+                    tpl.name,
+                    tpl.type,
+                    tpl.identity,
+                    tpl.defaultTarget,
+                    quickPrivacy,
+                    quickVisibleToUids,
+                    tpl.category.code,
+                    tpl.repeatType.name,
+                    tpl.repeatDays
+                )
+                showTemplatePicker = false
+            },
+            onCreateCustom = { type ->
+                quickType = type
+                showMoreAddFields = true
+                showTemplatePicker = false
             }
         )
     }
@@ -1333,6 +1411,21 @@ private fun CompactHabitRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (habit.category.isNotBlank() || habit.habitRepeatType() != RepeatType.EVERYDAY) {
+                Spacer(Modifier.height(4.dp))
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (habit.category.isNotBlank()) {
+                        CategoryIconBadge(habit.category)
+                    }
+                    if (habit.habitRepeatType() != RepeatType.EVERYDAY) {
+                        RepeatBadge(habit.repeatType, habit.repeatDays)
+                    }
+                }
+            }
         }
 
         // Tactile privacy pill (tap to open full visibility & Selected People picker)
@@ -1365,7 +1458,7 @@ private fun EditHabitDialog(
     habit: PersonalHabit,
     memberOptions: List<CircleMemberOption>,
     onDismiss: () -> Unit,
-    onSave: (name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
+    onSave: (name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>, category: String, repeatType: String, repeatDays: List<Int>) -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1373,6 +1466,9 @@ private fun EditHabitDialog(
     var type by remember { mutableStateOf(habit.habitType()) }
     var identity by remember { mutableStateOf(habit.identity) }
     var target by remember { mutableStateOf(habit.target) }
+    var category by remember { mutableStateOf(habit.category) }
+    var repeatType by remember { mutableStateOf(habit.habitRepeatType()) }
+    var repeatDays by remember { mutableStateOf(habit.repeatDays) }
     var privacy by remember { mutableStateOf(habit.habitPrivacy()) }
     var visibleToUids by remember { mutableStateOf(habit.visibleToUids) }
     var showPeopleSheet by remember { mutableStateOf(false) }
@@ -1381,7 +1477,10 @@ private fun EditHabitDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit habit") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(100) },
@@ -1401,6 +1500,20 @@ private fun EditHabitDialog(
                         label = { Text("To Quit") }
                     )
                 }
+                Text("Category", style = MaterialTheme.typography.labelLarge)
+                CategoryChipRow(
+                    selectedCode = category,
+                    onSelect = { category = it }
+                )
+                RepeatRuleSelector(
+                    repeatType = repeatType,
+                    repeatDays = repeatDays,
+                    allowOnce = false,
+                    onChange = { rType, rDays ->
+                        repeatType = rType
+                        repeatDays = rDays
+                    }
+                )
                 OutlinedTextField(
                     value = identity,
                     onValueChange = { identity = it.take(80) },
@@ -1490,7 +1603,10 @@ private fun EditHabitDialog(
                         identity.trim(),
                         target.trim(),
                         privacy,
-                        if (privacy == HabitPrivacy.SELECTED) visibleToUids else emptyList()
+                        if (privacy == HabitPrivacy.SELECTED) visibleToUids else emptyList(),
+                        category,
+                        repeatType.name,
+                        repeatDays
                     )
                 },
                 enabled = name.trim().isNotEmpty()

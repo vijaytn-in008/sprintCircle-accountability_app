@@ -116,6 +116,7 @@ import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.IncomingPartnerInteractionsCard
 import com.example.ui.components.PartnerInteractionSheet
+import com.example.ui.components.QuickCheerReactionRow
 import com.example.ui.components.SprintAvatarStack
 import com.example.ui.components.SprintCheckControl
 import com.example.ui.components.SprintDivider
@@ -211,7 +212,8 @@ fun CircleScreen(
     onSendPartnerNudge: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerNudgePreset) -> Unit = { _, _, _, _ -> },
     onSendPartnerQuestion: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerQuestionPreset) -> Unit = { _, _, _, _ -> },
     onReplyInteraction: (PartnerInteraction, PartnerReplyOption) -> Unit = { _, _ -> },
-    onDismissInteraction: (PartnerInteraction) -> Unit = {}
+    onDismissInteraction: (PartnerInteraction) -> Unit = {},
+    onQuickCheer: (circleId: String, ownerUid: String, date: String, emoji: String) -> Unit = { _, _, _, _ -> }
 ) {
     val tokens = LocalSprintTokens.current
     val context = LocalContext.current
@@ -309,8 +311,8 @@ fun CircleScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Clean Top Header + Join/Create Buttons
             item(key = "circles_header") {
@@ -1072,6 +1074,20 @@ fun CircleScreen(
                                                         color = if ((todayPct ?: 0) >= 80) tokens.success else tokens.accent
                                                     )
                                                 }
+                                            }
+                                            if (!isMe && unlocked) {
+                                                QuickCheerReactionRow(
+                                                    partnerName = member.displayName,
+                                                    onReact = { emoji ->
+                                                        onQuickCheer(
+                                                            activeCircle.id,
+                                                            member.memberUid(),
+                                                            com.example.data.model.SprintDateUtils.todayIso(),
+                                                            emoji
+                                                        )
+                                                    },
+                                                    modifier = Modifier.padding(start = 66.dp, end = 16.dp, bottom = 10.dp)
+                                                )
                                             }
                                             if (idx < members.lastIndex) {
                                                 SprintDivider(modifier = Modifier.padding(horizontal = 16.dp))

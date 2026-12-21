@@ -99,6 +99,7 @@ import com.example.data.model.SprintStats
 import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.PartnerInteractionSheet
+import com.example.ui.components.QuickCheerReactionRow
 import com.example.ui.components.SprintDivider
 import com.example.ui.components.SprintEmptyState
 import com.example.ui.components.SprintPrimaryButton
@@ -591,6 +592,30 @@ fun SprintScreen(
                                 winsLogged = peerWinsCount,
                                 sprintDays = peerDates.size
                             )
+                        }
+
+                        if (activeCircle != null) {
+                            item(key = "peer_quick_cheer_strip") {
+                                val todayCheers = cheersByOwnerDate["${selectedPeer.memberUid()}:$todayIso"].orEmpty()
+                                val myTodayEmoji = todayCheers.firstOrNull { it.cheererUid == userProfile.uid }?.emoji
+                                SprintSurface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    QuickCheerReactionRow(
+                                        partnerName = selectedPeer.displayName,
+                                        selectedEmoji = myTodayEmoji,
+                                        onReact = { emoji ->
+                                            onToggleCheer(
+                                                activeCircle.id,
+                                                selectedPeer.memberUid(),
+                                                todayIso,
+                                                emoji
+                                            )
+                                        }
+                                    )
+                                }
+                            }
                         }
 
                         if (peerDates.isNotEmpty()) {

@@ -303,5 +303,19 @@ class ExampleRobolectricTest {
     )
     assertEquals("Did you start today's top task?", decInteraction.promptText)
     assertEquals("Vijay", decInteraction.senderName)
+
+    val habit = PersonalHabit(
+      id = "h_rep",
+      name = "Workout",
+      type = HabitType.TO_PURSUE.name,
+      category = "WORKOUT",
+      repeatType = "SPECIFIC_DAYS",
+      repeatDays = listOf(1, 3, 5)
+    )
+    val encHabit = com.example.security.EncryptedPayloadCodec.encryptHabit("u1", keyBytes, habit)
+    val decHabit = com.example.security.EncryptedPayloadCodec.decryptHabit("u1", keyBytes, PersonalHabit(id = "h_rep", enc = encHabit))
+    assertEquals("WORKOUT", decHabit.category)
+    assertEquals("SPECIFIC_DAYS", decHabit.repeatType)
+    assertEquals(listOf(1, 3, 5), decHabit.repeatDays)
   }
 }

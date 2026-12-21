@@ -1340,7 +1340,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         identity: String,
         target: String,
         privacy: HabitPrivacy,
-        visibleToUids: List<String> = emptyList()
+        visibleToUids: List<String> = emptyList(),
+        category: String = "",
+        repeatType: String = com.example.data.model.RepeatType.EVERYDAY.name,
+        repeatDays: List<Int> = emptyList()
     ) {
         val state = _uiState.value
         val uid = state.userProfile?.uid ?: return
@@ -1350,7 +1353,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         if (state.isGuest) {
             val sprint = state.activeSprint ?: guestStore.ensureDefaultSprint()
             val nextOrder = (state.myHabits.maxOfOrNull { it.order } ?: -1) + 1
-            guestStore.addHabit(sprint.id, cleanName, type, identity, target, nextOrder, privacy, effectiveVisible)
+            guestStore.addHabit(
+                sprint.id, cleanName, type, identity, target, nextOrder, privacy, effectiveVisible,
+                category = category, repeatType = repeatType, repeatDays = repeatDays
+            )
             _uiState.update {
                 it.copy(
                     personalSprints = guestStore.getSprints(),
@@ -1374,7 +1380,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                     target = target,
                     order = nextOrder,
                     privacy = privacy,
-                    visibleToUids = effectiveVisible
+                    visibleToUids = effectiveVisible,
+                    category = category,
+                    repeatType = repeatType,
+                    repeatDays = repeatDays
                 )
                 scheduleDebouncedPublish()
             } catch (e: Exception) {
@@ -1390,7 +1399,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         identity: String,
         target: String,
         privacy: HabitPrivacy,
-        visibleToUids: List<String> = emptyList()
+        visibleToUids: List<String> = emptyList(),
+        category: String = "",
+        repeatType: String = com.example.data.model.RepeatType.EVERYDAY.name,
+        repeatDays: List<Int> = emptyList()
     ) {
         val state = _uiState.value
         val uid = state.userProfile?.uid ?: return
@@ -1399,7 +1411,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         val effectivePrivacy = if (existing?.sharedLocked == true) HabitPrivacy.SHARED else privacy
         val effectiveVisible = if (effectivePrivacy == HabitPrivacy.SELECTED) visibleToUids.distinct() else emptyList()
         if (state.isGuest) {
-            guestStore.updateHabit(sprintId, habitId, name, type, identity, target, effectivePrivacy, effectiveVisible)
+            guestStore.updateHabit(
+                sprintId, habitId, name, type, identity, target, effectivePrivacy, effectiveVisible,
+                category = category, repeatType = repeatType, repeatDays = repeatDays
+            )
             _uiState.update { it.copy(myHabits = guestStore.getHabits(sprintId)) }
             return
         }
@@ -1414,7 +1429,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                     identity = identity,
                     target = target,
                     privacy = effectivePrivacy,
-                    visibleToUids = effectiveVisible
+                    visibleToUids = effectiveVisible,
+                    category = category,
+                    repeatType = repeatType,
+                    repeatDays = repeatDays
                 )
                 scheduleDebouncedPublish()
             } catch (e: Exception) {
@@ -1515,7 +1533,9 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                 repository.savePersonalDay(uid, sprintId, updated)
                 scheduleDebouncedPublish()
             } catch (e: Exception) {
-                showMessage(FirestoreErrorHandler.friendlyMessage(e))
+                // Revert optimistic toggle if cloud save failed so UI matches Firestore
+                _uiState.update { it.copy(myDays = it.myDays + (date to currentDay)) }
+                showMessage("Could not save log: ${FirestoreErrorHandler.friendlyMessage(e)}")
             }
         }
     }
@@ -1556,7 +1576,9 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                 repository.savePersonalDay(uid, sprintId, updated)
                 scheduleDebouncedPublish()
             } catch (e: Exception) {
-                showMessage(FirestoreErrorHandler.friendlyMessage(e))
+                // Revert optimistic toggle if cloud save failed so UI matches Firestore
+                _uiState.update { it.copy(myDays = it.myDays + (date to currentDay)) }
+                showMessage("Could not save log: ${FirestoreErrorHandler.friendlyMessage(e)}")
             }
         }
     }

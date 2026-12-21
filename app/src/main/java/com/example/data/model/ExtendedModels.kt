@@ -67,10 +67,14 @@ data class PersonalTodo(
     val visibleToCircle: Boolean = false,
     val category: String = "",
     val linkedGoalId: String = "",
+    val repeatType: String = RepeatType.ONCE.name,
+    val repeatDays: List<Int> = emptyList(),
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
-)
+) {
+    fun todoRepeatType(): RepeatType = RepeatType.fromRaw(repeatType, RepeatType.ONCE)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -114,10 +118,16 @@ data class ScheduleEvent(
     val category: String = "",
     val linkedTodoId: String = "",
     val linkedGoalId: String = "",
+    val repeatType: String = RepeatType.ONCE.name,
+    val repeatDays: List<Int> = emptyList(),
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
-)
+) {
+    fun eventRepeatType(): RepeatType = RepeatType.fromRaw(repeatType, RepeatType.ONCE)
+    fun appliesToDate(dateIso: String): Boolean =
+        RepeatScheduleHelper.matchesDate(repeatType, repeatDays, dateIso, fallbackOnceDate = date)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -447,51 +457,52 @@ object AccountabilityPresets {
     )
 
     val NUDGES = listOf(
-        PartnerNudgePreset("nudge_sprint", "🚀", "Start sprint", "Time to start your sprint check-in!"),
-        PartnerNudgePreset("nudge_task", "✅", "Start task", "Ready to tackle your top task today?"),
-        PartnerNudgePreset("nudge_streak", "🔥", "Keep streak", "Keep your streak alive — one small habit counts!"),
-        PartnerNudgePreset("nudge_focus", "⏱️", "Focus push", "25-minute focus block — let's lock in!"),
-        PartnerNudgePreset("nudge_goal", "🎯", "Goal step", "Take one small step toward your goal today!")
+        PartnerNudgePreset("nudge_sprint", "🔥", "You've got this", "Quick check-in — one small win today keeps momentum going!"),
+        PartnerNudgePreset("nudge_task", "🎯", "Start top task", "Ready to give your top task 10 focused minutes?"),
+        PartnerNudgePreset("nudge_streak", "⚡", "Protect streak", "Keep the streak alive — even the smallest version counts today!"),
+        PartnerNudgePreset("nudge_focus", "⏱️", "25-min sprint", "Let's lock in for one clean 25-minute focus block!"),
+        PartnerNudgePreset("nudge_goal", "🌟", "Tiny goal step", "Take one bite-sized step toward your goal today — proud of your consistency!"),
+        PartnerNudgePreset("nudge_cheer", "👏", "Proud of you", "Noticed you showing up consistently — keep going!")
     )
 
     val QUESTIONS = listOf(
         PartnerQuestionPreset(
             id = "q_started_task",
             emoji = "📋",
-            question = "Did you start today's top task?",
+            question = "How's today's main task going?",
             options = listOf(
-                PartnerReplyOption("starting", "Starting now"),
-                PartnerReplyOption("progress", "In progress"),
+                PartnerReplyOption("starting", "Starting right now"),
+                PartnerReplyOption("progress", "Making progress"),
                 PartnerReplyOption("done", "Already done ✅"),
-                PartnerReplyOption("push", "Need a push 💪")
+                PartnerReplyOption("push", "Could use a push 💪")
             )
         ),
         PartnerQuestionPreset(
             id = "q_energy",
             emoji = "⚡",
-            question = "How's your energy & focus right now?",
+            question = "Checking in — how's your energy right now?",
             options = listOf(
                 PartnerReplyOption("locked_in", "Locked in 🎯"),
-                PartnerReplyOption("steady", "Steady 👍"),
-                PartnerReplyOption("low", "Low energy 😴"),
-                PartnerReplyOption("busy", "Swamped 😅")
+                PartnerReplyOption("steady", "Steady & calm"),
+                PartnerReplyOption("low", "Low energy today"),
+                PartnerReplyOption("busy", "Super busy")
             )
         ),
         PartnerQuestionPreset(
             id = "q_sprint_plan",
             emoji = "🏃",
-            question = "What are you tackling next?",
+            question = "What's your next small step?",
             options = listOf(
                 PartnerReplyOption("habits", "Daily habits"),
-                PartnerReplyOption("tasks", "To-do tasks"),
+                PartnerReplyOption("tasks", "Inbox task"),
                 PartnerReplyOption("goal", "Goal milestone"),
-                PartnerReplyOption("deep_work", "Deep work block")
+                PartnerReplyOption("deep_work", "Focus block")
             )
         ),
         PartnerQuestionPreset(
             id = "q_checkin_later",
             emoji = "🤝",
-            question = "Want an accountability check-in later?",
+            question = "Want a gentle check-in later today?",
             options = listOf(
                 PartnerReplyOption("yes_later", "Yes, ping me later"),
                 PartnerReplyOption("on_track", "All on track!"),
@@ -500,17 +511,9 @@ object AccountabilityPresets {
         )
     )
 
-    val CATEGORIES = listOf(
-        "WORK" to "💼 Work",
-        "HEALTH" to "💪 Health",
-        "LEARNING" to "📚 Study",
-        "PERSONAL" to "🏡 Personal",
-        "FINANCE" to "💰 Finance",
-        "ERRANDS" to "📌 Errands"
-    )
+    val CATEGORIES = AppCategory.entries.map { it.code to it.label }
 
-    fun categoryLabel(code: String): String =
-        CATEGORIES.firstOrNull { it.first == code }?.second ?: code
+    fun categoryLabel(code: String): String = AppCategory.labelFor(code)
 
     fun questionById(templateId: String): PartnerQuestionPreset? =
         QUESTIONS.firstOrNull { it.id == templateId }

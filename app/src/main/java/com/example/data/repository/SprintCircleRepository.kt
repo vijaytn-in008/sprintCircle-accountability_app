@@ -326,7 +326,11 @@ class SprintCircleRepository(context: Context) {
                         identity = gh.identity,
                         target = gh.target,
                         order = nextOrder++,
-                        privacy = gh.habitPrivacy()
+                        privacy = gh.habitPrivacy(),
+                        visibleToUids = gh.visibleToUids,
+                        category = gh.category,
+                        repeatType = gh.repeatType,
+                        repeatDays = gh.repeatDays
                     )
                     habitIdMap[gh.id] = created.id
                 }
@@ -349,7 +353,12 @@ class SprintCircleRepository(context: Context) {
                         doneHabitIds = ((prev?.doneHabitIds ?: emptyList()) + mappedDone).distinct().take(100),
                         freshness = gd.freshness ?: prev?.freshness,
                         dayRating = gd.dayRating ?: prev?.dayRating,
-                        win = prev?.win?.takeIf { it.isNotBlank() } ?: gd.win
+                        win = prev?.win?.takeIf { it.isNotBlank() } ?: gd.win,
+                        moodTag = prev?.moodTag?.takeIf { it.isNotBlank() } ?: gd.moodTag,
+                        focusMinutes = gd.focusMinutes ?: prev?.focusMinutes,
+                        sleepHours = gd.sleepHours ?: prev?.sleepHours,
+                        blocker = prev?.blocker?.takeIf { it.isNotBlank() } ?: gd.blocker,
+                        tomorrowFocus = prev?.tomorrowFocus?.takeIf { it.isNotBlank() } ?: gd.tomorrowFocus
                     )
                     savePersonalDay(uid, targetSprint.id, merged)
                 }
@@ -644,7 +653,10 @@ class SprintCircleRepository(context: Context) {
         order: Int,
         privacy: HabitPrivacy,
         sharedLocked: Boolean = false,
-        visibleToUids: List<String> = emptyList()
+        visibleToUids: List<String> = emptyList(),
+        category: String = "",
+        repeatType: String = com.example.data.model.RepeatType.EVERYDAY.name,
+        repeatDays: List<Int> = emptyList()
     ): PersonalHabit {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -664,7 +676,10 @@ class SprintCircleRepository(context: Context) {
             archived = false,
             privacy = effectivePrivacy.name,
             visibleToUids = effectiveVisible,
-            sharedLocked = sharedLocked
+            sharedLocked = sharedLocked,
+            category = category.trim().take(40),
+            repeatType = repeatType,
+            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
         )
         val enc = EncryptedPayloadCodec.encryptHabit(uid, vk, habitModel)
         val payload = mapOf(
@@ -699,7 +714,10 @@ class SprintCircleRepository(context: Context) {
         identity: String,
         target: String,
         privacy: HabitPrivacy,
-        visibleToUids: List<String> = emptyList()
+        visibleToUids: List<String> = emptyList(),
+        category: String = "",
+        repeatType: String = com.example.data.model.RepeatType.EVERYDAY.name,
+        repeatDays: List<Int> = emptyList()
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -719,7 +737,10 @@ class SprintCircleRepository(context: Context) {
                 identity = identity.trim().take(80),
                 target = target.trim().take(40),
                 privacy = effectivePrivacy.name,
-                visibleToUids = effectiveVisible
+                visibleToUids = effectiveVisible,
+                category = category.trim().take(40),
+                repeatType = repeatType,
+                repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
             )
             val enc = EncryptedPayloadCodec.encryptHabit(uid, vk, updated)
             ref.update(

@@ -20,12 +20,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -474,39 +478,77 @@ private fun SprintCircleAppRoot(
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         bottomBar = {
                             if (!useNavRail && activeSecondary == null) {
-                                Column {
-                                    SprintDivider()
-                                    NavigationBar(
-                                        containerColor = tokens.bgSecondary,
-                                        tonalElevation = 0.dp
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .windowInsetsPadding(
+                                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    androidx.compose.material3.Surface(
+                                        color = tokens.surface.copy(alpha = 0.96f),
+                                        shape = RoundedCornerShape(28.dp),
+                                        shadowElevation = 14.dp,
+                                        tonalElevation = 4.dp,
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            tokens.divider.copy(alpha = 0.9f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .widthIn(max = 460.dp)
+                                            .height(64.dp)
                                     ) {
-                                        HomeTab.entries.forEach { tab ->
-                                            val selected = currentTab == tab
-                                            NavigationBarItem(
-                                                selected = selected,
-                                                onClick = {
-                                                    if (!selected) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        currentTab = tab
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceEvenly
+                                        ) {
+                                            HomeTab.entries.forEach { tab ->
+                                                val selected = currentTab == tab
+                                                val itemColor = if (selected) tokens.accent else tokens.textSecondary
+                                                androidx.compose.material3.Surface(
+                                                    color = if (selected) tokens.accentSubtle else Color.Transparent,
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    onClick = {
+                                                        if (!selected) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            currentTab = tab
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(50.dp)
+                                                        .testTag(tab.testTag)
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = tab.icon,
+                                                            contentDescription = tab.label,
+                                                            tint = itemColor,
+                                                            modifier = Modifier.height(21.dp)
+                                                        )
+                                                        Spacer(Modifier.height(2.dp))
+                                                        Text(
+                                                            text = tab.label,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = itemColor
+                                                        )
                                                     }
-                                                },
-                                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                                label = {
-                                                    Text(
-                                                        text = tab.label,
-                                                        maxLines = 1,
-                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                                    )
-                                                },
-                                                colors = NavigationBarItemDefaults.colors(
-                                                    selectedIconColor = tokens.accent,
-                                                    selectedTextColor = tokens.accent,
-                                                    indicatorColor = tokens.accentSubtle,
-                                                    unselectedIconColor = tokens.textSecondary,
-                                                    unselectedTextColor = tokens.textSecondary
-                                                ),
-                                                modifier = Modifier.testTag(tab.testTag)
-                                            )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -625,6 +667,100 @@ private fun SprintCircleAppRoot(
                                                 onSaveVaultBackup = { viewModel.createVaultBackup(it) },
                                                 onExportRecoveryKey = { viewModel.exportRecoveryKey() },
                                                 onImportRecoveryKey = { viewModel.importRecoveryKey(it) },
+                                                syncedLogsCount = state.myDays.size,
+                                                syncedTodosCount = extState.personalTodos.size,
+                                                syncedGoalsCount = extState.personalGoals.size,
+                                                syncedScheduleCount = extState.personalSchedule.size,
+                                                syncedReviewsCount = extState.personalReviews.size,
+                                                onExportFullBackupJson = {
+                                                    val root = org.json.JSONObject()
+                                                    root.put("exportedAt", com.example.data.model.SprintDateUtils.todayIso())
+                                                    root.put("profile", profile.displayName)
+                                                    root.put("activeSprint", state.activeSprint?.title.orEmpty())
+                                                    root.put("habits", org.json.JSONArray().apply {
+                                                        state.activeHabits.forEach { h ->
+                                                            put(org.json.JSONObject()
+                                                                .put("id", h.id)
+                                                                .put("name", h.name)
+                                                                .put("type", h.type)
+                                                                .put("category", h.category)
+                                                                .put("repeatType", h.repeatType)
+                                                                .put("repeatDays", org.json.JSONArray(h.repeatDays))
+                                                                .put("target", h.target)
+                                                                .put("identity", h.identity)
+                                                                .put("privacy", h.privacy))
+                                                        }
+                                                    })
+                                                    root.put("days", org.json.JSONArray().apply {
+                                                        state.myDays.values.forEach { d ->
+                                                            put(org.json.JSONObject()
+                                                                .put("date", d.date)
+                                                                .put("doneHabitIds", org.json.JSONArray(d.doneHabitIds))
+                                                                .put("moodTag", d.moodTag)
+                                                                .put("focusMinutes", d.focusMinutes ?: org.json.JSONObject.NULL)
+                                                                .put("sleepHours", d.sleepHours ?: org.json.JSONObject.NULL)
+                                                                .put("freshness", d.freshness ?: org.json.JSONObject.NULL)
+                                                                .put("dayRating", d.dayRating ?: org.json.JSONObject.NULL)
+                                                                .put("win", d.win)
+                                                                .put("blocker", d.blocker)
+                                                                .put("tomorrowFocus", d.tomorrowFocus))
+                                                        }
+                                                    })
+                                                    root.put("todos", org.json.JSONArray().apply {
+                                                        extState.personalTodos.forEach { t ->
+                                                            put(org.json.JSONObject()
+                                                                .put("id", t.id)
+                                                                .put("title", t.title)
+                                                                .put("dueDate", t.dueDate ?: org.json.JSONObject.NULL)
+                                                                .put("done", t.done)
+                                                                .put("category", t.category)
+                                                                .put("linkedGoalId", t.linkedGoalId)
+                                                                .put("repeatType", t.repeatType)
+                                                                .put("repeatDays", org.json.JSONArray(t.repeatDays)))
+                                                        }
+                                                    })
+                                                    root.put("goals", org.json.JSONArray().apply {
+                                                        extState.personalGoals.forEach { g ->
+                                                            put(org.json.JSONObject()
+                                                                .put("id", g.id)
+                                                                .put("title", g.title)
+                                                                .put("category", g.category)
+                                                                .put("periodType", g.periodType)
+                                                                .put("periodKey", g.periodKey)
+                                                                .put("progress", g.effectiveProgress())
+                                                                .put("dueDate", g.dueDate ?: org.json.JSONObject.NULL)
+                                                                .put("actionStep", g.actionStep))
+                                                        }
+                                                    })
+                                                    root.put("scheduleEvents", org.json.JSONArray().apply {
+                                                        extState.personalSchedule.forEach { e ->
+                                                            put(org.json.JSONObject()
+                                                                .put("id", e.id)
+                                                                .put("title", e.title)
+                                                                .put("date", e.date)
+                                                                .put("startMinute", e.startMinute)
+                                                                .put("endMinute", e.endMinute)
+                                                                .put("category", e.category)
+                                                                .put("linkedTodoId", e.linkedTodoId)
+                                                                .put("linkedGoalId", e.linkedGoalId)
+                                                                .put("repeatType", e.repeatType)
+                                                                .put("repeatDays", org.json.JSONArray(e.repeatDays)))
+                                                        }
+                                                    })
+                                                    root.put("reviews", org.json.JSONArray().apply {
+                                                        extState.personalReviews.forEach { r ->
+                                                            put(org.json.JSONObject()
+                                                                .put("periodType", r.periodType)
+                                                                .put("periodKey", r.periodKey)
+                                                                .put("energyScore", r.energyScore ?: org.json.JSONObject.NULL)
+                                                                .put("wins", r.wins)
+                                                                .put("misses", r.misses)
+                                                                .put("lesson", r.lesson)
+                                                                .put("nextFocus", r.nextFocus))
+                                                        }
+                                                    })
+                                                    root.toString(2)
+                                                },
                                                 onBack = { activeSecondary = null },
                                                 onSetHabitPrivacy = viewModel::setHabitPrivacy,
                                                 onUpdateCircleSharing = viewModel::updateCircleSharing,
@@ -746,7 +882,19 @@ private fun SprintCircleAppRoot(
                                                     onToggleGoalMilestone = extViewModel::toggleGoalMilestone,
                                                     onUpdateGoalProgress = extViewModel::updateGoalProgress,
                                                     onDeleteGoal = extViewModel::deleteGoal,
-                                                    onScheduleTimeForGoal = extViewModel::addScheduleEvent,
+                                                    onQuickCheer = extViewModel::toggleDayCheer,
+                                                    onScheduleTimeForGoal = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId ->
+                                                        extViewModel.addScheduleEvent(
+                                                            title = title,
+                                                            date = date,
+                                                            startMinute = startMin,
+                                                            endMinute = endMin,
+                                                            notes = notes,
+                                                            category = category,
+                                                            linkedTodoId = linkedTodoId,
+                                                            linkedGoalId = linkedGoalId
+                                                        )
+                                                    },
                                                     onSavePeriodReview = extViewModel::savePeriodReview,
                                                     onUpdateGoalsAndReviewsSharing = { cid, gm, gw, rm, rw ->
                                                         val myMem = state.membersByCircle[cid]?.firstOrNull { it.memberUid() == profile.uid }
@@ -827,7 +975,8 @@ private fun SprintCircleAppRoot(
                                                     onSendPartnerNudge = extViewModel::sendPartnerNudge,
                                                     onSendPartnerQuestion = extViewModel::sendPartnerQuestion,
                                                     onReplyInteraction = extViewModel::replyToPartnerInteraction,
-                                                    onDismissInteraction = extViewModel::dismissPartnerInteraction
+                                                    onDismissInteraction = extViewModel::dismissPartnerInteraction,
+                                                    onQuickCheer = extViewModel::toggleDayCheer
                                                 )
 
                                                 HomeTab.PROFILE -> SettingsScreen(

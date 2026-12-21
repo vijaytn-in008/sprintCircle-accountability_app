@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
@@ -67,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,13 +87,18 @@ import com.example.data.model.PersonalGoal
 import com.example.data.model.PersonalTodo
 import com.example.data.model.PublishedScheduleEvent
 import com.example.data.model.PublishedTodo
+import com.example.data.model.RepeatType
 import com.example.data.model.ScheduleEvent
 import com.example.data.model.ScheduleShareMode
 import com.example.data.model.ShareMode
 import com.example.data.model.SprintDateUtils
 import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
+import com.example.ui.components.CategoryChipRow
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.PartnerInteractionSheet
+import com.example.ui.components.RepeatBadge
+import com.example.ui.components.RepeatRuleSelector
 import com.example.ui.components.SprintCheckControl
 import com.example.ui.components.SprintClockPickerDialog
 import com.example.ui.components.SprintDatePickerDialog
@@ -116,6 +124,7 @@ private enum class PlanSection(val label: String) {
 
 private enum class TaskFilter(val label: String) {
     ALL("All"),
+    INBOX("Inbox"),
     TODAY("Today"),
     UPCOMING("Upcoming"),
     OVERDUE("Overdue"),
@@ -138,6 +147,8 @@ private data class DisplayScheduleItem(
     val category: String = "",
     val linkedTodoId: String = "",
     val linkedGoalId: String = "",
+    val repeatType: String = RepeatType.ONCE.name,
+    val repeatDays: List<Int> = emptyList(),
     val busyOnly: Boolean,
     val canDelete: Boolean
 )
@@ -155,8 +166,8 @@ fun PlanScreen(
     personalSchedule: List<ScheduleEvent>,
     peerScheduleInActiveCircle: Map<String, List<PublishedScheduleEvent>>,
     onSelectCircle: (String) -> Unit,
-    onAddPersonalTodo: (title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String) -> Unit,
-    onUpdatePersonalTodo: (todoId: String, title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String) -> Unit = { _, _, _, _, _, _ -> },
+    onAddPersonalTodo: (title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String, repeatType: String, repeatDays: List<Int>) -> Unit,
+    onUpdatePersonalTodo: (todoId: String, title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String, repeatType: String, repeatDays: List<Int>) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onTogglePersonalTodo: (todoId: String, done: Boolean) -> Unit,
     onSetPersonalTodoVisibleToCircle: (todoId: String, visible: Boolean) -> Unit = { _, _ -> },
     onDeletePersonalTodo: (todoId: String) -> Unit,
@@ -164,8 +175,8 @@ fun PlanScreen(
     onUpdateCircleTodo: (circleId: String, todoId: String, title: String, assigneeUid: String?, assigneeName: String?, dueDate: String?, category: String) -> Unit = { _, _, _, _, _, _, _ -> },
     onToggleCircleTodo: (circleId: String, todoId: String, done: Boolean) -> Unit,
     onDeleteCircleTodo: (circleId: String, todoId: String) -> Unit,
-    onAddScheduleEvent: (title: String, date: String, startMinute: Int, endMinute: Int, notes: String, category: String, linkedTodoId: String, linkedGoalId: String) -> Unit,
-    onUpdateScheduleEvent: (eventId: String, title: String, date: String, startMinute: Int, endMinute: Int, notes: String, category: String, linkedTodoId: String, linkedGoalId: String) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onAddScheduleEvent: (title: String, date: String, startMinute: Int, endMinute: Int, notes: String, category: String, linkedTodoId: String, linkedGoalId: String, repeatType: String, repeatDays: List<Int>) -> Unit,
+    onUpdateScheduleEvent: (eventId: String, title: String, date: String, startMinute: Int, endMinute: Int, notes: String, category: String, linkedTodoId: String, linkedGoalId: String, repeatType: String, repeatDays: List<Int>) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteScheduleEvent: (eventId: String) -> Unit,
     onUpdateTasksSharing: (circleId: String, shareTasks: ShareMode, shareTasksWith: List<String>) -> Unit = { _, _, _ -> },
     onUpdateScheduleSharing: (
@@ -238,8 +249,8 @@ fun PlanScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Clean Top Header + Tasks/Schedule Segmented Control
             item(key = "plan_header") {
@@ -602,26 +613,110 @@ fun PlanScreen(
                     }
                 }
 
-                // Category filter chips
-                item(key = "category_filter_row") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item(key = "cat_all") {
-                            FilterChip(
-                                selected = selectedCategoryFilter.isBlank(),
-                                onClick = { selectedCategoryFilter = "" },
-                                label = { Text("All categories") }
+                // 1-Tap Quick-Add Task bar (lands in Inbox by default, optional Calendar due date)
+                item(key = "quick_add_task_inbox") {
+                    var quickTaskTitle by rememberSaveable { mutableStateOf("") }
+                    var quickTaskDue by rememberSaveable { mutableStateOf<String?>(null) }
+                    var showQuickTaskDatePicker by remember { mutableStateOf(false) }
+                    val submitQuickTask: () -> Unit = {
+                        if (quickTaskTitle.trim().isNotEmpty()) {
+                            onAddPersonalTodo(
+                                quickTaskTitle.trim(),
+                                quickTaskDue,
+                                false,
+                                selectedCategoryFilter,
+                                "",
+                                RepeatType.ONCE.name,
+                                emptyList()
                             )
-                        }
-                        items(AccountabilityPresets.CATEGORIES, key = { it.first }) { (code, label) ->
-                            FilterChip(
-                                selected = selectedCategoryFilter == code,
-                                onClick = {
-                                    selectedCategoryFilter = if (selectedCategoryFilter == code) "" else code
-                                },
-                                label = { Text(label) }
-                            )
+                            quickTaskTitle = ""
+                            quickTaskDue = null
                         }
                     }
+
+                    SprintSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = quickTaskTitle,
+                                onValueChange = { quickTaskTitle = it.take(140) },
+                                placeholder = {
+                                    Text(
+                                        text = if (quickTaskDue != null) "Add task due $quickTaskDue…" else "Quick-add to Inbox…",
+                                        color = tokens.textSecondary
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { submitQuickTask() }),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("plan_quick_add_task_input")
+                            )
+                            Surface(
+                                color = if (quickTaskDue != null) tokens.accentSubtle else tokens.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { showQuickTaskDatePicker = true }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarMonth,
+                                        contentDescription = "Pick due date",
+                                        tint = if (quickTaskDue != null) tokens.accent else tokens.textSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = if (quickTaskTitle.trim().isNotEmpty()) tokens.accent else tokens.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .testTag("plan_quick_add_task_submit")
+                                    .clickable(enabled = quickTaskTitle.trim().isNotEmpty(), onClick = submitQuickTask)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add task",
+                                        tint = if (quickTaskTitle.trim().isNotEmpty()) Color.White else tokens.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (showQuickTaskDatePicker) {
+                        SprintDatePickerDialog(
+                            initialDateIso = quickTaskDue ?: todayIso,
+                            onDismiss = { showQuickTaskDatePicker = false },
+                            onDateSelected = {
+                                quickTaskDue = it
+                                showQuickTaskDatePicker = false
+                            }
+                        )
+                    }
+                }
+
+                // Category filter chips (icon-based, no emojis)
+                item(key = "category_filter_row") {
+                    CategoryChipRow(
+                        selectedCode = selectedCategoryFilter,
+                        onSelect = { selectedCategoryFilter = it },
+                        includeAllOption = true,
+                        allLabel = "All"
+                    )
                 }
 
                 // 1. MY TASKS (Private or View-Only to Accountability Circle)
@@ -657,7 +752,9 @@ fun PlanScreen(
                                         done = todo.done,
                                         dueDate = todo.dueDate,
                                         todayIso = todayIso,
-                                        categoryLabel = todo.category.takeIf { it.isNotBlank() }?.let { AccountabilityPresets.categoryLabel(it) },
+                                        categoryCode = todo.category,
+                                        repeatType = todo.repeatType,
+                                        repeatDays = todo.repeatDays,
                                         linkedGoalTitle = goalTitleById[todo.linkedGoalId],
                                         scheduledMinutes = scheduledMins,
                                         badgeLabel = if (todo.visibleToCircle) "Visible (View-only)" else "Private",
@@ -718,7 +815,7 @@ fun PlanScreen(
                                         done = todo.done,
                                         dueDate = todo.dueDate,
                                         todayIso = todayIso,
-                                        categoryLabel = todo.category.takeIf { it.isNotBlank() }?.let { AccountabilityPresets.categoryLabel(it) },
+                                        categoryCode = todo.category,
                                         badgeLabel = activeCircle.name,
                                         badgeIsShared = true,
                                         assigneeName = todo.assigneeName,
@@ -899,20 +996,54 @@ fun PlanScreen(
                     }
                 } else {
                     val displayEvents: List<DisplayScheduleItem> = if (selectedPeer == null) {
-                        personalSchedule.map { ev ->
-                            DisplayScheduleItem(
-                                id = ev.id,
-                                title = ev.title,
-                                date = ev.date,
-                                startMinute = ev.startMinute,
-                                endMinute = ev.endMinute,
-                                notes = ev.notes,
-                                category = ev.category,
-                                linkedTodoId = ev.linkedTodoId,
-                                linkedGoalId = ev.linkedGoalId,
-                                busyOnly = false,
-                                canDelete = true
-                            )
+                        val selectedLocal = SprintDateUtils.parseOrNull(selectedCalDateIso) ?: LocalDate.now()
+                        val monthStart = selectedLocal.withDayOfMonth(1)
+                        val monthEnd = selectedLocal.withDayOfMonth(selectedLocal.lengthOfMonth())
+                        val weekStart = selectedLocal.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                        val weekEnd = weekStart.plusDays(6)
+                        val rangeStart = if (weekStart.isBefore(monthStart)) weekStart else monthStart
+                        val rangeEnd = if (weekEnd.isAfter(monthEnd)) weekEnd else monthEnd
+                        val allDates = SprintDateUtils.datesInRange(rangeStart.toString(), rangeEnd.toString())
+
+                        personalSchedule.flatMap { ev ->
+                            val rType = ev.eventRepeatType()
+                            if (rType == RepeatType.ONCE) {
+                                listOf(
+                                    DisplayScheduleItem(
+                                        id = ev.id,
+                                        title = ev.title,
+                                        date = ev.date,
+                                        startMinute = ev.startMinute,
+                                        endMinute = ev.endMinute,
+                                        notes = ev.notes,
+                                        category = ev.category,
+                                        linkedTodoId = ev.linkedTodoId,
+                                        linkedGoalId = ev.linkedGoalId,
+                                        repeatType = ev.repeatType,
+                                        repeatDays = ev.repeatDays,
+                                        busyOnly = false,
+                                        canDelete = true
+                                    )
+                                )
+                            } else {
+                                allDates.filter { d -> ev.appliesToDate(d) }.map { d ->
+                                    DisplayScheduleItem(
+                                        id = ev.id,
+                                        title = ev.title,
+                                        date = d,
+                                        startMinute = ev.startMinute,
+                                        endMinute = ev.endMinute,
+                                        notes = ev.notes,
+                                        category = ev.category,
+                                        linkedTodoId = ev.linkedTodoId,
+                                        linkedGoalId = ev.linkedGoalId,
+                                        repeatType = ev.repeatType,
+                                        repeatDays = ev.repeatDays,
+                                        busyOnly = false,
+                                        canDelete = true
+                                    )
+                                }
+                            }
                         }
                     } else {
                         peerScheduleInActiveCircle[selectedPeer.memberUid()].orEmpty().map { ev ->
@@ -1007,7 +1138,7 @@ fun PlanScreen(
                                         ScheduleTimelineRow(
                                             item = ev,
                                             showDateHeader = calendarMode == CalendarViewMode.WEEK,
-                                            categoryLabel = ev.category.takeIf { it.isNotBlank() }?.let { AccountabilityPresets.categoryLabel(it) },
+                                            categoryCode = ev.category,
                                             linkedTodoTitle = todoTitleById[ev.linkedTodoId],
                                             linkedGoalTitle = goalTitleById[ev.linkedGoalId],
                                             onEdit = sourceEvent?.let { src -> { editingScheduleEvent = src } },
@@ -1038,8 +1169,8 @@ fun PlanScreen(
             existingCircleTodo = null,
             defaultCategory = selectedCategoryFilter,
             onDismiss = { showAddTodoDialog = false },
-            onSavePersonal = { title, due, visibleToCircle, category, linkedGoalId ->
-                onAddPersonalTodo(title, due, visibleToCircle, category, linkedGoalId)
+            onSavePersonal = { title, due, visibleToCircle, category, linkedGoalId, repeatType, repeatDays ->
+                onAddPersonalTodo(title, due, visibleToCircle, category, linkedGoalId, repeatType, repeatDays)
                 showAddTodoDialog = false
             },
             onSaveCircle = { cid, title, assigneeUid, assigneeName, due, category ->
@@ -1060,8 +1191,8 @@ fun PlanScreen(
             existingPersonalTodo = targetTodo,
             existingCircleTodo = null,
             onDismiss = { editingPersonalTodo = null },
-            onSavePersonal = { title, due, visibleToCircle, category, linkedGoalId ->
-                onUpdatePersonalTodo(targetTodo.id, title, due, visibleToCircle, category, linkedGoalId)
+            onSavePersonal = { title, due, visibleToCircle, category, linkedGoalId, repeatType, repeatDays ->
+                onUpdatePersonalTodo(targetTodo.id, title, due, visibleToCircle, category, linkedGoalId, repeatType, repeatDays)
                 editingPersonalTodo = null
             },
             onSaveCircle = { _, _, _, _, _, _ -> editingPersonalTodo = null }
@@ -1079,7 +1210,7 @@ fun PlanScreen(
             existingPersonalTodo = null,
             existingCircleTodo = targetTodo,
             onDismiss = { editingCircleTodo = null },
-            onSavePersonal = { _, _, _, _, _ -> editingCircleTodo = null },
+            onSavePersonal = { _, _, _, _, _, _, _ -> editingCircleTodo = null },
             onSaveCircle = { targetCid, title, assigneeUid, assigneeName, due, category ->
                 onUpdateCircleTodo(targetCid, targetTodo.id, title, assigneeUid, assigneeName, due, category)
                 editingCircleTodo = null
@@ -1100,8 +1231,8 @@ fun PlanScreen(
             prefillLinkedTodoId = todo.id,
             prefillLinkedGoalId = todo.linkedGoalId,
             onDismiss = { allocateTimeForTodo = null },
-            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId ->
-                onAddScheduleEvent(title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId)
+            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId, repeatType, repeatDays ->
+                onAddScheduleEvent(title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId, repeatType, repeatDays)
                 selectedCalDateIso = date
                 allocateTimeForTodo = null
             }
@@ -1150,8 +1281,8 @@ fun PlanScreen(
             personalGoals = personalGoals,
             existingEvent = null,
             onDismiss = { showAddEventDialog = false },
-            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId ->
-                onAddScheduleEvent(title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId)
+            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId, repeatType, repeatDays ->
+                onAddScheduleEvent(title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId, repeatType, repeatDays)
                 selectedCalDateIso = date
                 showAddEventDialog = false
             }
@@ -1167,8 +1298,8 @@ fun PlanScreen(
             personalGoals = personalGoals,
             existingEvent = targetEvent,
             onDismiss = { editingScheduleEvent = null },
-            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId ->
-                onUpdateScheduleEvent(targetEvent.id, title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId)
+            onSave = { title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId, repeatType, repeatDays ->
+                onUpdateScheduleEvent(targetEvent.id, title, date, startMin, endMin, notes, category, linkedTodoId, linkedGoalId, repeatType, repeatDays)
                 selectedCalDateIso = date
                 editingScheduleEvent = null
             }
@@ -1199,6 +1330,7 @@ private fun matchesTaskFilter(
 ): Boolean {
     return when (filter) {
         TaskFilter.ALL -> true
+        TaskFilter.INBOX -> !done && dueDate.isNullOrBlank()
         TaskFilter.COMPLETED -> done
         TaskFilter.TODAY -> !done && dueDate == todayIso
         TaskFilter.OVERDUE -> !done && !dueDate.isNullOrBlank() && dueDate < todayIso
@@ -1212,7 +1344,9 @@ private fun FlatTaskRow(
     done: Boolean,
     dueDate: String?,
     todayIso: String,
-    categoryLabel: String? = null,
+    categoryCode: String = "",
+    repeatType: String = RepeatType.ONCE.name,
+    repeatDays: List<Int> = emptyList(),
     linkedGoalTitle: String? = null,
     scheduledMinutes: Int = 0,
     badgeLabel: String,
@@ -1264,13 +1398,14 @@ private fun FlatTaskRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (!categoryLabel.isNullOrBlank()) {
+                if (categoryCode.isNotBlank()) {
                     item(key = "cat") {
-                        SprintStatusBadge(
-                            label = categoryLabel,
-                            tint = tokens.accentSecondary,
-                            background = tokens.accentSubtle
-                        )
+                        CategoryIconBadge(categoryCode)
+                    }
+                }
+                if (RepeatType.fromRaw(repeatType, RepeatType.ONCE) != RepeatType.ONCE) {
+                    item(key = "rep") {
+                        RepeatBadge(repeatType, repeatDays)
                     }
                 }
                 if (!dueDate.isNullOrBlank()) {
@@ -1598,7 +1733,7 @@ private fun CalendarNavigatorSurface(
 private fun ScheduleTimelineRow(
     item: DisplayScheduleItem,
     showDateHeader: Boolean,
-    categoryLabel: String? = null,
+    categoryCode: String = "",
     linkedTodoTitle: String? = null,
     linkedGoalTitle: String? = null,
     onEdit: (() -> Unit)? = null,
@@ -1657,15 +1792,17 @@ private fun ScheduleTimelineRow(
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                 color = tokens.accent
             )
-            if (!categoryLabel.isNullOrBlank() || !linkedTodoTitle.isNullOrBlank() || !linkedGoalTitle.isNullOrBlank()) {
+            val hasRepeat = RepeatType.fromRaw(item.repeatType, RepeatType.ONCE) != RepeatType.ONCE
+            if (categoryCode.isNotBlank() || hasRepeat || !linkedTodoTitle.isNullOrBlank() || !linkedGoalTitle.isNullOrBlank()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!categoryLabel.isNullOrBlank()) {
+                    if (categoryCode.isNotBlank()) {
                         item(key = "cat") {
-                            SprintStatusBadge(
-                                label = categoryLabel,
-                                tint = tokens.accentSecondary,
-                                background = tokens.accentSubtle
-                            )
+                            CategoryIconBadge(categoryCode)
+                        }
+                    }
+                    if (hasRepeat) {
+                        item(key = "rep") {
+                            RepeatBadge(item.repeatType, item.repeatDays)
                         }
                     }
                     if (!linkedTodoTitle.isNullOrBlank()) {
@@ -1741,7 +1878,7 @@ private fun TodoEditorDialog(
     existingCircleTodo: CircleTodo?,
     defaultCategory: String = "",
     onDismiss: () -> Unit,
-    onSavePersonal: (title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String) -> Unit,
+    onSavePersonal: (title: String, dueDate: String?, visibleToCircle: Boolean, category: String, linkedGoalId: String, repeatType: String, repeatDays: List<Int>) -> Unit,
     onSaveCircle: (circleId: String, title: String, assigneeUid: String?, assigneeName: String?, dueDate: String?, category: String) -> Unit
 ) {
     val tokens = LocalSprintTokens.current
@@ -1758,6 +1895,12 @@ private fun TodoEditorDialog(
     }
     var linkedGoalId by remember {
         mutableStateOf(existingPersonalTodo?.linkedGoalId.orEmpty())
+    }
+    var repeatType by remember {
+        mutableStateOf(existingPersonalTodo?.todoRepeatType() ?: RepeatType.ONCE)
+    }
+    var repeatDays by remember {
+        mutableStateOf(existingPersonalTodo?.repeatDays.orEmpty())
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var visMode by remember {
@@ -1796,21 +1939,21 @@ private fun TodoEditorDialog(
                 )
 
                 Text("Category", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item(key = "cat_none") {
-                        FilterChip(
-                            selected = category.isBlank(),
-                            onClick = { category = "" },
-                            label = { Text("None") }
-                        )
-                    }
-                    items(AccountabilityPresets.CATEGORIES, key = { it.first }) { (code, label) ->
-                        FilterChip(
-                            selected = category == code,
-                            onClick = { category = if (category == code) "" else code },
-                            label = { Text(label) }
-                        )
-                    }
+                CategoryChipRow(
+                    selectedCode = category,
+                    onSelect = { category = it }
+                )
+
+                if (!isEditingCircle) {
+                    RepeatRuleSelector(
+                        repeatType = repeatType,
+                        repeatDays = repeatDays,
+                        allowOnce = true,
+                        onChange = { rType, rDays ->
+                            repeatType = rType
+                            repeatDays = rDays
+                        }
+                    )
                 }
 
                 Text("Due date (optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1966,7 +2109,15 @@ private fun TodoEditorDialog(
                         val assignee = circleMembers.firstOrNull { it.memberUid() == selectedAssigneeUid }
                         onSaveCircle(cid, cleanTitle, assignee?.memberUid(), assignee?.displayName, dueDate, category)
                     } else {
-                        onSavePersonal(cleanTitle, dueDate, visMode == TodoVisibilityChoice.VIEW_ONLY_CIRCLE, category, linkedGoalId)
+                        onSavePersonal(
+                            cleanTitle,
+                            dueDate,
+                            visMode == TodoVisibilityChoice.VIEW_ONLY_CIRCLE,
+                            category,
+                            linkedGoalId,
+                            repeatType.name,
+                            repeatDays
+                        )
                     }
                 },
                 enabled = title.trim().isNotEmpty()
@@ -2009,7 +2160,9 @@ private fun ScheduleEventEditorDialog(
         notes: String,
         category: String,
         linkedTodoId: String,
-        linkedGoalId: String
+        linkedGoalId: String,
+        repeatType: String,
+        repeatDays: List<Int>
     ) -> Unit
 ) {
     val tokens = LocalSprintTokens.current
@@ -2021,6 +2174,8 @@ private fun ScheduleEventEditorDialog(
     var category by remember { mutableStateOf(existingEvent?.category ?: prefillCategory) }
     var linkedTodoId by remember { mutableStateOf(existingEvent?.linkedTodoId ?: prefillLinkedTodoId) }
     var linkedGoalId by remember { mutableStateOf(existingEvent?.linkedGoalId ?: prefillLinkedGoalId) }
+    var repeatType by remember { mutableStateOf(existingEvent?.eventRepeatType() ?: RepeatType.ONCE) }
+    var repeatDays by remember { mutableStateOf(existingEvent?.repeatDays.orEmpty()) }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showStartClock by remember { mutableStateOf(false) }
@@ -2050,22 +2205,20 @@ private fun ScheduleEventEditorDialog(
                 )
 
                 Text("Category", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item(key = "cat_none") {
-                        FilterChip(
-                            selected = category.isBlank(),
-                            onClick = { category = "" },
-                            label = { Text("None") }
-                        )
+                CategoryChipRow(
+                    selectedCode = category,
+                    onSelect = { category = it }
+                )
+
+                RepeatRuleSelector(
+                    repeatType = repeatType,
+                    repeatDays = repeatDays,
+                    allowOnce = true,
+                    onChange = { rType, rDays ->
+                        repeatType = rType
+                        repeatDays = rDays
                     }
-                    items(AccountabilityPresets.CATEGORIES, key = { it.first }) { (code, label) ->
-                        FilterChip(
-                            selected = category == code,
-                            onClick = { category = if (category == code) "" else code },
-                            label = { Text(label) }
-                        )
-                    }
-                }
+                )
 
                 // Calendar Date Selector
                 Surface(
@@ -2291,7 +2444,9 @@ private fun ScheduleEventEditorDialog(
                         notes.trim(),
                         category,
                         linkedTodoId,
-                        linkedGoalId
+                        linkedGoalId,
+                        repeatType.name,
+                        repeatDays
                     )
                 },
                 enabled = title.trim().isNotEmpty() && endMinute > startMinute

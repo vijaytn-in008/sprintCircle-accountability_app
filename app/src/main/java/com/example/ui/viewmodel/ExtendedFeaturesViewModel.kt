@@ -668,18 +668,20 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
         dueDate: String?,
         visibleToCircle: Boolean = false,
         category: String = "",
-        linkedGoalId: String = ""
+        linkedGoalId: String = "",
+        repeatType: String = com.example.data.model.RepeatType.ONCE.name,
+        repeatDays: List<Int> = emptyList()
     ) {
         if (title.isBlank()) return
         if (currentIsGuest) {
-            val next = guestStore.addTodo(title, dueDate, visibleToCircle, category, linkedGoalId)
+            val next = guestStore.addTodo(title, dueDate, visibleToCircle, category, linkedGoalId, repeatType, repeatDays)
             _uiState.update { it.copy(personalTodos = next) }
             return
         }
         val uid = currentUid ?: return
         viewModelScope.launch {
             try {
-                repo.addPersonalTodo(uid, title, dueDate, visibleToCircle, category, linkedGoalId)
+                repo.addPersonalTodo(uid, title, dueDate, visibleToCircle, category, linkedGoalId, repeatType, repeatDays)
                 scheduleDebouncedTodosPublish()
             } catch (e: Exception) {
                 emitMessage(FirestoreErrorHandler.friendlyMessage(e))
@@ -693,18 +695,20 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
         dueDate: String?,
         visibleToCircle: Boolean,
         category: String = "",
-        linkedGoalId: String = ""
+        linkedGoalId: String = "",
+        repeatType: String = com.example.data.model.RepeatType.ONCE.name,
+        repeatDays: List<Int> = emptyList()
     ) {
         if (title.isBlank()) return
         if (currentIsGuest) {
-            val next = guestStore.updateTodo(todoId, title, dueDate, visibleToCircle, category, linkedGoalId)
+            val next = guestStore.updateTodo(todoId, title, dueDate, visibleToCircle, category, linkedGoalId, repeatType, repeatDays)
             _uiState.update { it.copy(personalTodos = next) }
             return
         }
         val uid = currentUid ?: return
         viewModelScope.launch {
             try {
-                repo.updatePersonalTodo(uid, todoId, title, dueDate, visibleToCircle, category, linkedGoalId)
+                repo.updatePersonalTodo(uid, todoId, title, dueDate, visibleToCircle, category, linkedGoalId, repeatType, repeatDays)
                 scheduleDebouncedTodosPublish()
             } catch (e: Exception) {
                 emitMessage(FirestoreErrorHandler.friendlyMessage(e))
@@ -831,7 +835,9 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
         notes: String,
         category: String = "",
         linkedTodoId: String = "",
-        linkedGoalId: String = ""
+        linkedGoalId: String = "",
+        repeatType: String = com.example.data.model.RepeatType.ONCE.name,
+        repeatDays: List<Int> = emptyList()
     ) {
         if (title.isBlank()) return
         if (currentIsGuest) {
@@ -843,7 +849,9 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
                 notes = notes,
                 category = category,
                 linkedTodoId = linkedTodoId,
-                linkedGoalId = linkedGoalId
+                linkedGoalId = linkedGoalId,
+                repeatType = repeatType,
+                repeatDays = repeatDays
             )
             _uiState.update { it.copy(personalSchedule = next) }
             return
@@ -851,7 +859,7 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
         val uid = currentUid ?: return
         viewModelScope.launch {
             try {
-                repo.addScheduleEvent(uid, title, date, startMinute, endMinute, notes, category, linkedTodoId, linkedGoalId)
+                repo.addScheduleEvent(uid, title, date, startMinute, endMinute, notes, category, linkedTodoId, linkedGoalId, repeatType, repeatDays)
                 scheduleDebouncedSchedulePublish()
             } catch (e: Exception) {
                 emitMessage(FirestoreErrorHandler.friendlyMessage(e))
@@ -868,7 +876,9 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
         notes: String,
         category: String = "",
         linkedTodoId: String = "",
-        linkedGoalId: String = ""
+        linkedGoalId: String = "",
+        repeatType: String = com.example.data.model.RepeatType.ONCE.name,
+        repeatDays: List<Int> = emptyList()
     ) {
         if (title.isBlank()) return
         if (currentIsGuest) {
@@ -881,7 +891,9 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
                 notes = notes,
                 category = category,
                 linkedTodoId = linkedTodoId,
-                linkedGoalId = linkedGoalId
+                linkedGoalId = linkedGoalId,
+                repeatType = repeatType,
+                repeatDays = repeatDays
             )
             _uiState.update { it.copy(personalSchedule = next) }
             return
@@ -889,7 +901,7 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
         val uid = currentUid ?: return
         viewModelScope.launch {
             try {
-                repo.updateScheduleEvent(uid, eventId, title, date, startMinute, endMinute, notes, category, linkedTodoId, linkedGoalId)
+                repo.updateScheduleEvent(uid, eventId, title, date, startMinute, endMinute, notes, category, linkedTodoId, linkedGoalId, repeatType, repeatDays)
                 scheduleDebouncedSchedulePublish()
             } catch (e: Exception) {
                 emitMessage(FirestoreErrorHandler.friendlyMessage(e))

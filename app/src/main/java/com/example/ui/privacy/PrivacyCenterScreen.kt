@@ -100,6 +100,12 @@ fun PrivacyCenterScreen(
     onSaveVaultBackup: (passphrase: String) -> Unit = {},
     onExportRecoveryKey: () -> String? = { null },
     onImportRecoveryKey: (key: String) -> Unit = {},
+    syncedLogsCount: Int = 0,
+    syncedTodosCount: Int = 0,
+    syncedGoalsCount: Int = 0,
+    syncedScheduleCount: Int = 0,
+    syncedReviewsCount: Int = 0,
+    onExportFullBackupJson: (() -> String)? = null,
     onBack: () -> Unit,
     onSetHabitPrivacy: (habitId: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit,
     onUpdateCircleSharing: (
@@ -247,15 +253,21 @@ fun PrivacyCenterScreen(
                                 )
                                 Text(
                                     text = if (isGuest) {
-                                        "Guest habits stay on this device with zero cloud upload. Connect a Google Account anytime to enable encrypted cloud backup & restore."
+                                        "Guest items stay on this device. Connect Google to automatically back up all habits, logs, tasks, goals, and schedule blocks."
                                     } else {
-                                        "Your key auto-syncs via Android Block Store. Save it to Google Password Manager or set a 6-digit Backup PIN to restore cleanly on any new phone."
+                                        "All habits, logs, tasks, goals, schedule blocks & reviews auto-sync encrypted to your Google account. Backing up your key once restores everything on any new phone."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tokens.textSecondary
                                 )
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "${activeHabits.size} habits · $syncedLogsCount logs · $syncedTodosCount tasks · $syncedGoalsCount goals · $syncedScheduleCount blocks · $syncedReviewsCount reviews",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                            color = tokens.accent
+                        )
                         Spacer(Modifier.height(12.dp))
                         if (isGuest) {
                             OutlinedButton(
@@ -271,6 +283,7 @@ fun PrivacyCenterScreen(
                                 Text("Connect Google Account")
                             }
                         } else {
+                            var showMoreBackupOptions by remember { mutableStateOf(false) }
                             OutlinedButton(
                                 onClick = onBackupKeyToGoogle,
                                 enabled = !busyVaultAction,
@@ -283,44 +296,84 @@ fun PrivacyCenterScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = if (hasGoogleKeyBackup) {
-                                        "Saved to Google Password Manager (Tap to refresh)"
+                                        "Google Backup active · Tap to refresh"
                                     } else {
-                                        "Back up key to Google Password Manager"
+                                        "Back up to Google"
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(
+                                onClick = { showMoreBackupOptions = !showMoreBackupOptions },
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                OutlinedButton(
-                                    onClick = { showPassphraseDialog = true },
-                                    enabled = !busyVaultAction,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("pc_vault_backup_button")
+                                Text(
+                                    text = if (showMoreBackupOptions) "Hide extra backup options" else "Backup PIN, key code & offline copy",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                            if (showMoreBackupOptions) {
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (hasVaultBackup) "Update Backup PIN" else "Set Backup PIN",
-                                        maxLines = 1
-                                    )
+                                    OutlinedButton(
+                                        onClick = { showPassphraseDialog = true },
+                                        enabled = !busyVaultAction,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("pc_vault_backup_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (hasVaultBackup) "Update PIN" else "Backup PIN",
+                                            maxLines = 1
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { showRecoveryKeyDialog = true },
+                                        enabled = !busyVaultAction,
+                                        modifier = Modifier.testTag("pc_vault_recovery_key_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Key code", maxLines = 1)
+                                    }
                                 }
-                                TextButton(
-                                    onClick = { showRecoveryKeyDialog = true },
-                                    enabled = !busyVaultAction,
-                                    modifier = Modifier.testTag("pc_vault_recovery_key_button")
-                                ) {
-                                    Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Advanced code", maxLines = 1)
+                                if (onExportFullBackupJson != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    TextButton(
+                                        onClick = {
+                                            val json = onExportFullBackupJson()
+                                            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                                type = "application/json"
+                                                putExtra(android.content.Intent.EXTRA_SUBJECT, "SprintCircle Backup")
+                                                putExtra(android.content.Intent.EXTRA_TEXT, json)
+                                            }
+                                            context.startActivity(
+                                                android.content.Intent.createChooser(intent, "Save offline backup copy")
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Save offline JSON copy (optional)")
+                                    }
                                 }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Note: Firestore Console shows \"•\" placeholders because everything is zero-knowledge encrypted with your key.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textSecondary
+                                )
                             }
                         }
                     }

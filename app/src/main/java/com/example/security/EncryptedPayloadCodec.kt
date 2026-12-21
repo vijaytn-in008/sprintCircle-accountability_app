@@ -90,18 +90,26 @@ object EncryptedPayloadCodec {
             .put("privacy", if (habit.sharedLocked) HabitPrivacy.SHARED.name else habit.privacy)
             .put("visibleToUids", JSONArray(habit.visibleToUids))
             .put("sharedLocked", habit.sharedLocked)
+            .put("category", habit.category)
+            .put("repeatType", habit.repeatType)
+            .put("repeatDays", JSONArray(habit.repeatDays))
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "habit"))
     }
 
     fun decryptHabit(uid: String, vaultKey: ByteArray?, habit: PersonalHabit): PersonalHabit {
         val raw = habit.enc
-        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return habit
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw)) return habit
+        if (vaultKey == null) return habit.copy(name = if (habit.name == "•") "Locked habit" else habit.name)
         return runCatching {
             val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "habit")))
             val sharedLocked = json.optBoolean("sharedLocked", habit.sharedLocked)
             val privacy = if (sharedLocked) HabitPrivacy.SHARED.name else json.optString("privacy", habit.privacy)
             val visArr = json.optJSONArray("visibleToUids")
             val visibleToUids = visArr?.toStringList() ?: habit.visibleToUids
+            val rdArr = json.optJSONArray("repeatDays")
+            val repeatDays = if (rdArr != null) {
+                (0 until rdArr.length()).mapNotNull { i -> rdArr.optInt(i).takeIf { it in 1..7 } }
+            } else emptyList()
             habit.copy(
                 name = json.optString("name", habit.name),
                 type = json.optString("type", habit.type),
@@ -111,9 +119,14 @@ object EncryptedPayloadCodec {
                 archived = json.optBoolean("archived", habit.archived),
                 privacy = privacy,
                 visibleToUids = visibleToUids,
-                sharedLocked = sharedLocked
+                sharedLocked = sharedLocked,
+                category = json.optString("category", ""),
+                repeatType = json.optString("repeatType", com.example.data.model.RepeatType.EVERYDAY.name),
+                repeatDays = repeatDays
             )
-        }.getOrDefault(habit)
+        }.getOrElse {
+            habit.copy(name = if (habit.name == "•" || habit.name.isBlank()) "Locked habit" else habit.name)
+        }
     }
 
     fun encryptPersonalDay(uid: String, vaultKey: ByteArray, day: PersonalDay): String {
@@ -364,6 +377,8 @@ object EncryptedPayloadCodec {
             .put("visibleToCircle", todo.visibleToCircle)
             .put("category", todo.category)
             .put("linkedGoalId", todo.linkedGoalId)
+            .put("repeatType", todo.repeatType)
+            .put("repeatDays", JSONArray(todo.repeatDays))
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "todo"))
     }
 
@@ -372,13 +387,19 @@ object EncryptedPayloadCodec {
         if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return todo
         return runCatching {
             val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "todo")))
+            val rdArr = json.optJSONArray("repeatDays")
+            val repeatDays = if (rdArr != null) {
+                (0 until rdArr.length()).mapNotNull { i -> rdArr.optInt(i).takeIf { it in 1..7 } }
+            } else emptyList()
             todo.copy(
                 title = json.optString("title", todo.title),
                 dueDate = json.optNullableString("dueDate"),
                 done = json.optBoolean("done", todo.done),
                 visibleToCircle = json.optBoolean("visibleToCircle", todo.visibleToCircle),
                 category = json.optString("category", ""),
-                linkedGoalId = json.optString("linkedGoalId", "")
+                linkedGoalId = json.optString("linkedGoalId", ""),
+                repeatType = json.optString("repeatType", com.example.data.model.RepeatType.ONCE.name),
+                repeatDays = repeatDays
             )
         }.getOrDefault(todo)
     }
@@ -444,6 +465,8 @@ object EncryptedPayloadCodec {
             .put("category", event.category)
             .put("linkedTodoId", event.linkedTodoId)
             .put("linkedGoalId", event.linkedGoalId)
+            .put("repeatType", event.repeatType)
+            .put("repeatDays", JSONArray(event.repeatDays))
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "schedule"))
     }
 
@@ -452,6 +475,10 @@ object EncryptedPayloadCodec {
         if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return event
         return runCatching {
             val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "schedule")))
+            val rdArr = json.optJSONArray("repeatDays")
+            val repeatDays = if (rdArr != null) {
+                (0 until rdArr.length()).mapNotNull { i -> rdArr.optInt(i).takeIf { it in 1..7 } }
+            } else emptyList()
             event.copy(
                 title = json.optString("title", event.title),
                 date = json.optString("date", event.date),
@@ -460,7 +487,9 @@ object EncryptedPayloadCodec {
                 notes = json.optString("notes", ""),
                 category = json.optString("category", ""),
                 linkedTodoId = json.optString("linkedTodoId", ""),
-                linkedGoalId = json.optString("linkedGoalId", "")
+                linkedGoalId = json.optString("linkedGoalId", ""),
+                repeatType = json.optString("repeatType", com.example.data.model.RepeatType.ONCE.name),
+                repeatDays = repeatDays
             )
         }.getOrDefault(event)
     }

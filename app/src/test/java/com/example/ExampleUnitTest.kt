@@ -175,7 +175,7 @@ class ExampleUnitTest {
         assertTrue(goal.isInReminderWindow("2026-12-21"))
         assertTrue(goal.isInReminderWindow("2026-12-23"))
         assertFalse(goal.isInReminderWindow("2026-12-19"))
-        assertEquals("📚 Study", com.example.data.model.AccountabilityPresets.categoryLabel(goal.category))
+        assertEquals("Studies", com.example.data.model.AccountabilityPresets.categoryLabel(goal.category))
 
         val doneGoal = goal.copy(
             milestones = milestones.map { it.copy(done = true) }
@@ -217,5 +217,22 @@ class ExampleUnitTest {
         assertTrue(com.example.data.model.AccountabilityPresets.MOOD_TAGS.isNotEmpty())
         assertTrue(com.example.data.model.AccountabilityPresets.BLOCKER_TAGS.isNotEmpty())
         assertTrue(com.example.data.model.AccountabilityPresets.CATEGORIES.isNotEmpty())
+        assertEquals(8, com.example.data.model.AppCategory.entries.size)
+        assertTrue(com.example.data.model.HabitCatalog.ALL.isNotEmpty())
+        assertTrue(com.example.data.model.HabitCatalog.byType(HabitType.TO_QUIT).isNotEmpty())
+    }
+
+    @Test
+    fun repeatScheduleHelper_matchesEverydayWeekdaysWeekendsAndSpecificDays() {
+        // 2026-12-21 is Monday (1), 2026-12-26 is Saturday (6)
+        assertTrue(com.example.data.model.RepeatScheduleHelper.matchesDate("EVERYDAY", emptyList(), "2026-12-21"))
+        assertTrue(com.example.data.model.RepeatScheduleHelper.matchesDate("EVERYDAY", emptyList(), "2026-12-26"))
+        assertTrue(com.example.data.model.RepeatScheduleHelper.matchesDate("WEEKDAYS", emptyList(), "2026-12-21"))
+        assertFalse(com.example.data.model.RepeatScheduleHelper.matchesDate("WEEKDAYS", emptyList(), "2026-12-26"))
+        assertFalse(com.example.data.model.RepeatScheduleHelper.matchesDate("WEEKENDS", emptyList(), "2026-12-21"))
+        assertTrue(com.example.data.model.RepeatScheduleHelper.matchesDate("WEEKENDS", emptyList(), "2026-12-26"))
+        assertTrue(com.example.data.model.RepeatScheduleHelper.matchesDate("SPECIFIC_DAYS", listOf(1, 3, 5), "2026-12-21"))
+        assertFalse(com.example.data.model.RepeatScheduleHelper.matchesDate("SPECIFIC_DAYS", listOf(1, 3, 5), "2026-12-22"))
+        assertEquals("Mon, Wed, Fri", com.example.data.model.RepeatScheduleHelper.shortLabel("SPECIFIC_DAYS", listOf(5, 1, 3)))
     }
 }
