@@ -147,7 +147,7 @@ object IdentityAiDraftHelper {
                 appendLine("Keep it honest, supportive, specific to the numbers, and under 65 words.")
             }
             val model = Firebase.ai.generativeModel(
-                modelName = "gemini-2.5-flash",
+                modelName = "gemini-3.5-flash-lite",
                 generationConfig = generationConfig {
                     temperature = 0.4f
                     thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
