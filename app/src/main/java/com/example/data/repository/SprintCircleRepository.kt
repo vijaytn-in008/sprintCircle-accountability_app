@@ -330,7 +330,10 @@ class SprintCircleRepository(context: Context) {
                         visibleToUids = gh.visibleToUids,
                         category = gh.category,
                         repeatType = gh.repeatType,
-                        repeatDays = gh.repeatDays
+                        repeatDays = gh.repeatDays,
+                        linkedGoalId = gh.linkedGoalId,
+                        identityPillarId = gh.identityPillarId,
+                        reminders = gh.reminders
                     )
                     habitIdMap[gh.id] = created.id
                 }
@@ -656,7 +659,10 @@ class SprintCircleRepository(context: Context) {
         visibleToUids: List<String> = emptyList(),
         category: String = "",
         repeatType: String = com.example.data.model.RepeatType.EVERYDAY.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        linkedGoalId: String = "",
+        identityPillarId: String = "",
+        reminders: com.example.data.model.ItemReminderConfig? = null
     ): PersonalHabit {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -679,7 +685,10 @@ class SprintCircleRepository(context: Context) {
             sharedLocked = sharedLocked,
             category = category.trim().take(40),
             repeatType = repeatType,
-            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+            linkedGoalId = linkedGoalId.trim(),
+            identityPillarId = identityPillarId.trim(),
+            reminders = reminders
         )
         val enc = EncryptedPayloadCodec.encryptHabit(uid, vk, habitModel)
         val payload = mapOf(
@@ -717,7 +726,10 @@ class SprintCircleRepository(context: Context) {
         visibleToUids: List<String> = emptyList(),
         category: String = "",
         repeatType: String = com.example.data.model.RepeatType.EVERYDAY.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        linkedGoalId: String? = null,
+        identityPillarId: String? = null,
+        reminders: com.example.data.model.ItemReminderConfig? = null
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -740,7 +752,10 @@ class SprintCircleRepository(context: Context) {
                 visibleToUids = effectiveVisible,
                 category = category.trim().take(40),
                 repeatType = repeatType,
-                repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+                repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+                linkedGoalId = linkedGoalId ?: existing.linkedGoalId,
+                identityPillarId = identityPillarId ?: existing.identityPillarId,
+                reminders = reminders ?: existing.reminders
             )
             val enc = EncryptedPayloadCodec.encryptHabit(uid, vk, updated)
             ref.update(

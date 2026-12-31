@@ -89,7 +89,9 @@ class ExtendedFeaturesRepository(context: Context) {
         linkedGoalId: String = "",
         repeatType: String = com.example.data.model.RepeatType.ONCE.name,
         repeatDays: List<Int> = emptyList(),
-        done: Boolean = false
+        done: Boolean = false,
+        identityPillarId: String = "",
+        reminders: com.example.data.model.ItemReminderConfig? = null
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -103,7 +105,9 @@ class ExtendedFeaturesRepository(context: Context) {
             category = category.trim().take(40),
             linkedGoalId = linkedGoalId.trim(),
             repeatType = repeatType,
-            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+            identityPillarId = identityPillarId.trim(),
+            reminders = reminders
         )
         val enc = EncryptedPayloadCodec.encryptPersonalTodo(uid, vk, model)
         val payload = mapOf<String, Any>(
@@ -152,7 +156,9 @@ class ExtendedFeaturesRepository(context: Context) {
         category: String = "",
         linkedGoalId: String = "",
         repeatType: String = com.example.data.model.RepeatType.ONCE.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        identityPillarId: String? = null,
+        reminders: com.example.data.model.ItemReminderConfig? = null
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -169,7 +175,9 @@ class ExtendedFeaturesRepository(context: Context) {
                 category = category.trim().take(40),
                 linkedGoalId = linkedGoalId.trim(),
                 repeatType = repeatType,
-                repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+                repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+                identityPillarId = identityPillarId ?: existing.identityPillarId,
+                reminders = reminders ?: existing.reminders
             )
             val enc = EncryptedPayloadCodec.encryptPersonalTodo(uid, vk, updated)
             ref.update(
@@ -440,7 +448,9 @@ class ExtendedFeaturesRepository(context: Context) {
         linkedTodoId: String = "",
         linkedGoalId: String = "",
         repeatType: String = com.example.data.model.RepeatType.ONCE.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        identityPillarId: String = "",
+        reminders: com.example.data.model.ItemReminderConfig? = null
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -458,7 +468,9 @@ class ExtendedFeaturesRepository(context: Context) {
             linkedTodoId = linkedTodoId.trim(),
             linkedGoalId = linkedGoalId.trim(),
             repeatType = repeatType,
-            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+            identityPillarId = identityPillarId.trim(),
+            reminders = reminders
         )
         val enc = EncryptedPayloadCodec.encryptScheduleEvent(uid, vk, model)
         val payload = mapOf(
@@ -490,7 +502,9 @@ class ExtendedFeaturesRepository(context: Context) {
         linkedTodoId: String = "",
         linkedGoalId: String = "",
         repeatType: String = com.example.data.model.RepeatType.ONCE.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        identityPillarId: String? = null,
+        reminders: com.example.data.model.ItemReminderConfig? = null
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -498,6 +512,9 @@ class ExtendedFeaturesRepository(context: Context) {
         val safeStart = startMinute.coerceIn(0, 1425)
         val safeEnd = endMinute.coerceIn(safeStart + 15, 1440)
         try {
+            val snap = runCatching { ref.get().await() }.getOrNull()
+            val existing = snap?.toObject(ScheduleEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.let { EncryptedPayloadCodec.decryptScheduleEvent(uid, vk, it) }
             val model = ScheduleEvent(
                 id = eventId,
                 title = title.trim().take(120),
@@ -509,7 +526,9 @@ class ExtendedFeaturesRepository(context: Context) {
                 linkedTodoId = linkedTodoId.trim(),
                 linkedGoalId = linkedGoalId.trim(),
                 repeatType = repeatType,
-                repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+                repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+                identityPillarId = identityPillarId ?: existing?.identityPillarId.orEmpty(),
+                reminders = reminders ?: existing?.reminders
             )
             val enc = EncryptedPayloadCodec.encryptScheduleEvent(uid, vk, model)
             ref.update(
@@ -644,8 +663,13 @@ class ExtendedFeaturesRepository(context: Context) {
         actionStep: String = "",
         milestones: List<GoalMilestone> = emptyList(),
         category: String = "",
-        initialProgress: Int = 0
-    ) {
+        initialProgress: Int = 0,
+        horizon: String = com.example.data.model.GoalHorizon.SHORT_TERM.name,
+        targetDate: String? = null,
+        parentGoalId: String = "",
+        identityPillarId: String = "",
+        reminders: com.example.data.model.ItemReminderConfig? = null
+    ): String {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
         val ref = db.collection("users").document(uid).collection("goals").document()
@@ -660,7 +684,12 @@ class ExtendedFeaturesRepository(context: Context) {
             dueDate = dueDate?.trim()?.ifBlank { null },
             reminderDaysBefore = reminderDaysBefore.coerceIn(0, 14),
             actionStep = actionStep.trim().take(140),
-            milestones = milestones
+            milestones = milestones,
+            horizon = com.example.data.model.GoalHorizon.fromRaw(horizon).name,
+            targetDate = targetDate?.trim()?.ifBlank { null },
+            parentGoalId = parentGoalId.trim(),
+            identityPillarId = identityPillarId.trim(),
+            reminders = reminders
         )
         val enc = EncryptedPayloadCodec.encryptPersonalGoal(uid, vk, model.copy(progress = model.effectiveProgress()))
         val payload = mapOf(
@@ -677,6 +706,7 @@ class ExtendedFeaturesRepository(context: Context) {
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "users/$uid/goals/${ref.id}")
         }
+        return ref.id
     }
 
     suspend fun updateGoal(uid: String, updatedGoal: PersonalGoal) {
@@ -763,7 +793,8 @@ class ExtendedFeaturesRepository(context: Context) {
         misses: String,
         nextFocus: String,
         energyScore: Int? = null,
-        lesson: String = ""
+        lesson: String = "",
+        identityAlignmentScore: Int? = null
     ) {
         val vk = vaultManager.getVaultKey(uid)
             ?: throw IllegalStateException("Unlock or restore your encryption vault first.")
@@ -778,7 +809,8 @@ class ExtendedFeaturesRepository(context: Context) {
             misses = misses.trim().take(600),
             nextFocus = nextFocus.trim().take(600),
             energyScore = energyScore?.coerceIn(1, 10),
-            lesson = lesson.trim().take(400)
+            lesson = lesson.trim().take(400),
+            identityAlignmentScore = identityAlignmentScore?.coerceIn(1, 10)
         )
         val enc = EncryptedPayloadCodec.encryptPeriodReview(uid, vk, model)
         val payload = mutableMapOf<String, Any>(
@@ -1614,47 +1646,18 @@ class ExtendedFeaturesRepository(context: Context) {
     suspend fun migrateGuestExtendedDataToCloud(uid: String, snapshot: GuestExtendedSnapshot): Boolean {
         if (vaultManager.getVaultKey(uid) == null) return false
         var allSucceeded = true
-        snapshot.todos.forEach { t ->
-            runCatching {
-                addPersonalTodo(
-                    uid = uid,
-                    title = t.title,
-                    dueDate = t.dueDate,
-                    visibleToCircle = t.visibleToCircle,
-                    category = t.category,
-                    linkedGoalId = t.linkedGoalId,
-                    repeatType = t.repeatType,
-                    repeatDays = t.repeatDays,
-                    done = t.done
-                )
-            }.onFailure {
-                Log.w(TAG, "Guest todo migration failed: ${it.message}")
-                allSucceeded = false
-            }
+        val goalIdMap = mutableMapOf<String, String>()
+
+        // Migrate long-term goals first so short-term parentGoalId links remap cleanly
+        val orderedGoals = snapshot.goals.sortedBy {
+            if (it.goalHorizon() == com.example.data.model.GoalHorizon.LONG_TERM) 0 else 1
         }
-        snapshot.scheduleEvents.forEach { ev ->
+        orderedGoals.forEach { g ->
             runCatching {
-                addScheduleEvent(
-                    uid = uid,
-                    title = ev.title,
-                    date = ev.date,
-                    startMinute = ev.startMinute,
-                    endMinute = ev.endMinute,
-                    notes = ev.notes,
-                    category = ev.category,
-                    linkedTodoId = ev.linkedTodoId,
-                    linkedGoalId = ev.linkedGoalId,
-                    repeatType = ev.repeatType,
-                    repeatDays = ev.repeatDays
-                )
-            }.onFailure {
-                Log.w(TAG, "Guest schedule migration failed: ${it.message}")
-                allSucceeded = false
-            }
-        }
-        snapshot.goals.forEach { g ->
-            runCatching {
-                addGoal(
+                val mappedParent = if (g.parentGoalId.isNotBlank()) {
+                    goalIdMap[g.parentGoalId] ?: g.parentGoalId
+                } else ""
+                val newId = addGoal(
                     uid = uid,
                     title = g.title,
                     periodType = g.type(),
@@ -1665,16 +1668,81 @@ class ExtendedFeaturesRepository(context: Context) {
                     actionStep = g.actionStep,
                     milestones = g.milestones,
                     category = g.category,
-                    initialProgress = g.effectiveProgress()
+                    initialProgress = g.effectiveProgress(),
+                    horizon = g.horizon,
+                    targetDate = g.targetDate,
+                    parentGoalId = mappedParent,
+                    identityPillarId = g.identityPillarId,
+                    reminders = g.reminders
                 )
+                goalIdMap[g.id] = newId
             }.onFailure {
                 Log.w(TAG, "Guest goal migration failed: ${it.message}")
                 allSucceeded = false
             }
         }
+
+        snapshot.todos.forEach { t ->
+            runCatching {
+                val mappedGoal = if (t.linkedGoalId.isNotBlank()) {
+                    goalIdMap[t.linkedGoalId] ?: t.linkedGoalId
+                } else ""
+                addPersonalTodo(
+                    uid = uid,
+                    title = t.title,
+                    dueDate = t.dueDate,
+                    visibleToCircle = t.visibleToCircle,
+                    category = t.category,
+                    linkedGoalId = mappedGoal,
+                    repeatType = t.repeatType,
+                    repeatDays = t.repeatDays,
+                    done = t.done,
+                    identityPillarId = t.identityPillarId,
+                    reminders = t.reminders
+                )
+            }.onFailure {
+                Log.w(TAG, "Guest todo migration failed: ${it.message}")
+                allSucceeded = false
+            }
+        }
+        snapshot.scheduleEvents.forEach { ev ->
+            runCatching {
+                val mappedGoal = if (ev.linkedGoalId.isNotBlank()) {
+                    goalIdMap[ev.linkedGoalId] ?: ev.linkedGoalId
+                } else ""
+                addScheduleEvent(
+                    uid = uid,
+                    title = ev.title,
+                    date = ev.date,
+                    startMinute = ev.startMinute,
+                    endMinute = ev.endMinute,
+                    notes = ev.notes,
+                    category = ev.category,
+                    linkedTodoId = ev.linkedTodoId,
+                    linkedGoalId = mappedGoal,
+                    repeatType = ev.repeatType,
+                    repeatDays = ev.repeatDays,
+                    identityPillarId = ev.identityPillarId,
+                    reminders = ev.reminders
+                )
+            }.onFailure {
+                Log.w(TAG, "Guest schedule migration failed: ${it.message}")
+                allSucceeded = false
+            }
+        }
         snapshot.reviews.forEach { r ->
             runCatching {
-                savePeriodReview(uid, r.type(), r.periodKey, r.wins, r.misses, r.nextFocus, r.energyScore, r.lesson)
+                savePeriodReview(
+                    uid = uid,
+                    periodType = r.type(),
+                    periodKey = r.periodKey,
+                    wins = r.wins,
+                    misses = r.misses,
+                    nextFocus = r.nextFocus,
+                    energyScore = r.energyScore,
+                    lesson = r.lesson,
+                    identityAlignmentScore = r.identityAlignmentScore
+                )
             }.onFailure {
                 Log.w(TAG, "Guest review migration failed: ${it.message}")
                 allSucceeded = false
@@ -1686,6 +1754,14 @@ class ExtendedFeaturesRepository(context: Context) {
                     Log.w(TAG, "Guest screenTime migration failed: ${it.message}")
                     allSucceeded = false
                 }
+        }
+        if (snapshot.identity.hasAnyIdentity() || snapshot.identity.todayCardDismissed) {
+            runCatching {
+                IdentityRepository(db, vaultManager).saveIdentity(uid, snapshot.identity)
+            }.onFailure {
+                Log.w(TAG, "Guest identity migration failed: ${it.message}")
+                allSucceeded = false
+            }
         }
         return allSucceeded
     }

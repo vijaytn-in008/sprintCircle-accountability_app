@@ -4,15 +4,20 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.AppConfig
 import com.example.data.model.AppUsageEntry
+import com.example.data.model.GoalHorizon
 import com.example.data.model.GoalMilestone
 import com.example.data.model.GoalPeriodType
 import com.example.data.model.HabitPrivacy
 import com.example.data.model.HabitType
+import com.example.data.model.IdentityCheckpoint
+import com.example.data.model.IdentityPillar
+import com.example.data.model.ItemReminderConfig
 import com.example.data.model.ParsedTrackerImport
 import com.example.data.model.PeriodReview
 import com.example.data.model.PersonalDay
 import com.example.data.model.PersonalGoal
 import com.example.data.model.PersonalHabit
+import com.example.data.model.PersonalIdentity
 import com.example.data.model.PersonalScreenTime
 import com.example.data.model.PersonalSprint
 import com.example.data.model.PersonalTodo
@@ -36,7 +41,8 @@ data class GuestExtendedSnapshot(
     val scheduleEvents: List<ScheduleEvent>,
     val goals: List<PersonalGoal>,
     val reviews: List<PeriodReview>,
-    val screenTimeByDate: Map<String, PersonalScreenTime>
+    val screenTimeByDate: Map<String, PersonalScreenTime>,
+    val identity: PersonalIdentity = PersonalIdentity()
 )
 
 /**
@@ -184,7 +190,10 @@ class LocalGuestStore private constructor(context: Context) {
         visibleToUids: List<String> = emptyList(),
         category: String = "",
         repeatType: String = com.example.data.model.RepeatType.EVERYDAY.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        linkedGoalId: String = "",
+        identityPillarId: String = "",
+        reminders: ItemReminderConfig? = null
     ): PersonalHabit = synchronized(lock) {
         val list = readHabitsLocked(sprintId).toMutableList()
         val habit = PersonalHabit(
@@ -200,7 +209,10 @@ class LocalGuestStore private constructor(context: Context) {
             sharedLocked = false,
             category = category.trim().take(40),
             repeatType = repeatType,
-            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+            linkedGoalId = linkedGoalId.trim(),
+            identityPillarId = identityPillarId.trim(),
+            reminders = reminders
         )
         list.add(habit)
         writeHabitsLocked(sprintId, list)
@@ -218,7 +230,10 @@ class LocalGuestStore private constructor(context: Context) {
         visibleToUids: List<String> = emptyList(),
         category: String = "",
         repeatType: String = com.example.data.model.RepeatType.EVERYDAY.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        linkedGoalId: String? = null,
+        identityPillarId: String? = null,
+        reminders: ItemReminderConfig? = null
     ) = synchronized(lock) {
         val list = readHabitsLocked(sprintId).map { h ->
             if (h.id == habitId) {
@@ -231,7 +246,10 @@ class LocalGuestStore private constructor(context: Context) {
                     visibleToUids = if (privacy == HabitPrivacy.SELECTED) visibleToUids.distinct() else emptyList(),
                     category = category.trim().take(40),
                     repeatType = repeatType,
-                    repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+                    repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+                    linkedGoalId = linkedGoalId ?: h.linkedGoalId,
+                    identityPillarId = identityPillarId ?: h.identityPillarId,
+                    reminders = reminders ?: h.reminders
                 )
             } else h
         }
@@ -404,7 +422,9 @@ class LocalGuestStore private constructor(context: Context) {
         category: String = "",
         linkedGoalId: String = "",
         repeatType: String = com.example.data.model.RepeatType.ONCE.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        identityPillarId: String = "",
+        reminders: ItemReminderConfig? = null
     ): List<PersonalTodo> = synchronized(lock) {
         val current = readTodosLocked()
         val item = PersonalTodo(
@@ -416,7 +436,9 @@ class LocalGuestStore private constructor(context: Context) {
             category = category.trim().take(40),
             linkedGoalId = linkedGoalId.trim(),
             repeatType = repeatType,
-            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+            identityPillarId = identityPillarId.trim(),
+            reminders = reminders
         )
         val updated = listOf(item) + current
         writeTodosLocked(updated)
@@ -431,7 +453,9 @@ class LocalGuestStore private constructor(context: Context) {
         category: String = "",
         linkedGoalId: String = "",
         repeatType: String = com.example.data.model.RepeatType.ONCE.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        identityPillarId: String? = null,
+        reminders: ItemReminderConfig? = null
     ): List<PersonalTodo> = synchronized(lock) {
         val updated = readTodosLocked().map {
             if (it.id == todoId) {
@@ -442,7 +466,9 @@ class LocalGuestStore private constructor(context: Context) {
                     category = category.trim().take(40),
                     linkedGoalId = linkedGoalId.trim(),
                     repeatType = repeatType,
-                    repeatDays = repeatDays.filter { d -> d in 1..7 }.distinct().sorted()
+                    repeatDays = repeatDays.filter { d -> d in 1..7 }.distinct().sorted(),
+                    identityPillarId = identityPillarId ?: it.identityPillarId,
+                    reminders = reminders ?: it.reminders
                 )
             } else it
         }
@@ -482,7 +508,9 @@ class LocalGuestStore private constructor(context: Context) {
         linkedTodoId: String = "",
         linkedGoalId: String = "",
         repeatType: String = com.example.data.model.RepeatType.ONCE.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        identityPillarId: String = "",
+        reminders: ItemReminderConfig? = null
     ): List<ScheduleEvent> = synchronized(lock) {
         val safeStart = startMinute.coerceIn(0, 1438)
         val safeEnd = endMinute.coerceIn(safeStart + 1, 1439)
@@ -497,7 +525,9 @@ class LocalGuestStore private constructor(context: Context) {
             linkedTodoId = linkedTodoId.trim(),
             linkedGoalId = linkedGoalId.trim(),
             repeatType = repeatType,
-            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted()
+            repeatDays = repeatDays.filter { it in 1..7 }.distinct().sorted(),
+            identityPillarId = identityPillarId.trim(),
+            reminders = reminders
         )
         val updated = (readScheduleLocked() + event)
             .sortedWith(compareBy<ScheduleEvent> { it.date }.thenBy { it.startMinute })
@@ -516,7 +546,9 @@ class LocalGuestStore private constructor(context: Context) {
         linkedTodoId: String = "",
         linkedGoalId: String = "",
         repeatType: String = com.example.data.model.RepeatType.ONCE.name,
-        repeatDays: List<Int> = emptyList()
+        repeatDays: List<Int> = emptyList(),
+        identityPillarId: String? = null,
+        reminders: ItemReminderConfig? = null
     ): List<ScheduleEvent> = synchronized(lock) {
         val safeStart = startMinute.coerceIn(0, 1438)
         val safeEnd = endMinute.coerceIn(safeStart + 1, 1439)
@@ -532,7 +564,9 @@ class LocalGuestStore private constructor(context: Context) {
                     linkedTodoId = linkedTodoId.trim(),
                     linkedGoalId = linkedGoalId.trim(),
                     repeatType = repeatType,
-                    repeatDays = repeatDays.filter { d -> d in 1..7 }.distinct().sorted()
+                    repeatDays = repeatDays.filter { d -> d in 1..7 }.distinct().sorted(),
+                    identityPillarId = identityPillarId ?: ev.identityPillarId,
+                    reminders = reminders ?: ev.reminders
                 )
             } else ev
         }.sortedWith(compareBy<ScheduleEvent> { it.date }.thenBy { it.startMinute })
@@ -558,7 +592,12 @@ class LocalGuestStore private constructor(context: Context) {
         reminderDaysBefore: Int = 3,
         actionStep: String = "",
         milestones: List<GoalMilestone> = emptyList(),
-        category: String = ""
+        category: String = "",
+        horizon: String = GoalHorizon.SHORT_TERM.name,
+        targetDate: String? = null,
+        parentGoalId: String = "",
+        identityPillarId: String = "",
+        reminders: ItemReminderConfig? = null
     ): List<PersonalGoal> = synchronized(lock) {
         val goal = PersonalGoal(
             id = "guest_goal_${UUID.randomUUID().toString().take(8)}",
@@ -571,7 +610,12 @@ class LocalGuestStore private constructor(context: Context) {
             dueDate = dueDate?.trim()?.ifBlank { null },
             reminderDaysBefore = reminderDaysBefore.coerceIn(0, 14),
             actionStep = actionStep.trim().take(140),
-            milestones = milestones
+            milestones = milestones,
+            horizon = GoalHorizon.fromRaw(horizon).name,
+            targetDate = targetDate?.trim()?.ifBlank { null },
+            parentGoalId = parentGoalId.trim(),
+            identityPillarId = identityPillarId.trim(),
+            reminders = reminders
         )
         val updated = listOf(goal) + readGoalsLocked()
         writeGoalsLocked(updated)
@@ -609,7 +653,8 @@ class LocalGuestStore private constructor(context: Context) {
         misses: String,
         nextFocus: String,
         energyScore: Int? = null,
-        lesson: String = ""
+        lesson: String = "",
+        identityAlignmentScore: Int? = null
     ): List<PeriodReview> = synchronized(lock) {
         val docId = "${periodType.name.lowercase()}_$periodKey"
         val model = PeriodReview(
@@ -620,7 +665,8 @@ class LocalGuestStore private constructor(context: Context) {
             misses = misses.trim().take(600),
             nextFocus = nextFocus.trim().take(600),
             energyScore = energyScore?.coerceIn(1, 10),
-            lesson = lesson.trim().take(400)
+            lesson = lesson.trim().take(400),
+            identityAlignmentScore = identityAlignmentScore?.coerceIn(1, 10)
         )
         val current = readReviewsLocked().filter { it.id != docId }
         val updated = (listOf(model) + current).sortedByDescending { it.periodKey }
@@ -640,6 +686,26 @@ class LocalGuestStore private constructor(context: Context) {
     }
 
     // =========================================================================
+    // PERSONAL IDENTITY (PHASE 1 — LOCAL ONLY IN GUEST MODE)
+    // =========================================================================
+
+    fun getIdentity(): PersonalIdentity = synchronized(lock) {
+        readIdentityLocked()
+    }
+
+    fun saveIdentity(identity: PersonalIdentity): PersonalIdentity = synchronized(lock) {
+        val clean = com.example.data.repository.IdentityRepository.sanitizeIdentity(identity)
+        writeIdentityLocked(clean)
+        clean
+    }
+
+    fun dismissTodayIdentityCard(): PersonalIdentity = synchronized(lock) {
+        val updated = readIdentityLocked().copy(todayCardDismissed = true)
+        writeIdentityLocked(updated)
+        updated
+    }
+
+    // =========================================================================
     // MIGRATION & CLEANUP
     // =========================================================================
 
@@ -654,11 +720,14 @@ class LocalGuestStore private constructor(context: Context) {
     }
 
     fun hasExtendedDataToMigrate(): Boolean = synchronized(lock) {
+        val id = readIdentityLocked()
         readTodosLocked().isNotEmpty() ||
             readScheduleLocked().isNotEmpty() ||
             readGoalsLocked().isNotEmpty() ||
             readReviewsLocked().isNotEmpty() ||
-            readScreenTimeLocked().isNotEmpty()
+            readScreenTimeLocked().isNotEmpty() ||
+            id.hasAnyIdentity() ||
+            id.todayCardDismissed
     }
 
     fun snapshotCoreData(): GuestCoreSnapshot = synchronized(lock) {
@@ -679,7 +748,8 @@ class LocalGuestStore private constructor(context: Context) {
             scheduleEvents = readScheduleLocked(),
             goals = readGoalsLocked(),
             reviews = readReviewsLocked(),
-            screenTimeByDate = readScreenTimeLocked()
+            screenTimeByDate = readScreenTimeLocked(),
+            identity = readIdentityLocked()
         )
     }
 
@@ -701,6 +771,7 @@ class LocalGuestStore private constructor(context: Context) {
             .remove(KEY_GOALS)
             .remove(KEY_REVIEWS)
             .remove(KEY_SCREEN_TIME)
+            .remove(KEY_IDENTITY)
             .commit()
     }
 
@@ -772,7 +843,10 @@ class LocalGuestStore private constructor(context: Context) {
                     sharedLocked = false,
                     category = j.optString("category", ""),
                     repeatType = j.optString("repeatType", com.example.data.model.RepeatType.EVERYDAY.name),
-                    repeatDays = repeatDays
+                    repeatDays = repeatDays,
+                    linkedGoalId = j.optString("linkedGoalId", ""),
+                    identityPillarId = j.optString("identityPillarId", ""),
+                    reminders = j.optJSONObject("reminders")?.let { reminderFromJson(it) }
                 )
             }
         }.getOrDefault(emptyList())
@@ -795,6 +869,9 @@ class LocalGuestStore private constructor(context: Context) {
                     .put("category", h.category)
                     .put("repeatType", h.repeatType)
                     .put("repeatDays", JSONArray(h.repeatDays))
+                    .put("linkedGoalId", h.linkedGoalId)
+                    .put("identityPillarId", h.identityPillarId)
+                    .put("reminders", reminderToJson(h.reminders) ?: JSONObject.NULL)
             )
         }
         prefs.edit().putString(keyHabits(sprintId), arr.toString()).commit()
@@ -871,7 +948,9 @@ class LocalGuestStore private constructor(context: Context) {
                     category = j.optString("category", ""),
                     linkedGoalId = j.optString("linkedGoalId", ""),
                     repeatType = j.optString("repeatType", com.example.data.model.RepeatType.ONCE.name),
-                    repeatDays = repeatDays
+                    repeatDays = repeatDays,
+                    identityPillarId = j.optString("identityPillarId", ""),
+                    reminders = j.optJSONObject("reminders")?.let { reminderFromJson(it) }
                 )
             }
         }.getOrDefault(emptyList())
@@ -891,6 +970,8 @@ class LocalGuestStore private constructor(context: Context) {
                     .put("linkedGoalId", t.linkedGoalId)
                     .put("repeatType", t.repeatType)
                     .put("repeatDays", JSONArray(t.repeatDays))
+                    .put("identityPillarId", t.identityPillarId)
+                    .put("reminders", reminderToJson(t.reminders) ?: JSONObject.NULL)
             )
         }
         prefs.edit().putString(KEY_TODOS, arr.toString()).commit()
@@ -917,7 +998,9 @@ class LocalGuestStore private constructor(context: Context) {
                     linkedTodoId = j.optString("linkedTodoId", ""),
                     linkedGoalId = j.optString("linkedGoalId", ""),
                     repeatType = j.optString("repeatType", com.example.data.model.RepeatType.ONCE.name),
-                    repeatDays = repeatDays
+                    repeatDays = repeatDays,
+                    identityPillarId = j.optString("identityPillarId", ""),
+                    reminders = j.optJSONObject("reminders")?.let { reminderFromJson(it) }
                 )
             }
         }.getOrDefault(emptyList())
@@ -939,6 +1022,8 @@ class LocalGuestStore private constructor(context: Context) {
                     .put("linkedGoalId", e.linkedGoalId)
                     .put("repeatType", e.repeatType)
                     .put("repeatDays", JSONArray(e.repeatDays))
+                    .put("identityPillarId", e.identityPillarId)
+                    .put("reminders", reminderToJson(e.reminders) ?: JSONObject.NULL)
             )
         }
         prefs.edit().putString(KEY_SCHEDULE, arr.toString()).commit()
@@ -972,7 +1057,12 @@ class LocalGuestStore private constructor(context: Context) {
                     dueDate = j.optString("dueDate", "").ifBlank { null },
                     reminderDaysBefore = j.optInt("reminderDaysBefore", 3).coerceIn(0, 14),
                     actionStep = j.optString("actionStep", ""),
-                    milestones = milestones
+                    milestones = milestones,
+                    horizon = j.optString("horizon", GoalHorizon.SHORT_TERM.name),
+                    targetDate = j.optString("targetDate", "").ifBlank { null },
+                    parentGoalId = j.optString("parentGoalId", ""),
+                    identityPillarId = j.optString("identityPillarId", ""),
+                    reminders = j.optJSONObject("reminders")?.let { reminderFromJson(it) }
                 )
             }
         }.getOrDefault(emptyList())
@@ -1003,6 +1093,11 @@ class LocalGuestStore private constructor(context: Context) {
                     .put("reminderDaysBefore", g.reminderDaysBefore)
                     .put("actionStep", g.actionStep)
                     .put("milestones", mArr)
+                    .put("horizon", g.horizon)
+                    .put("targetDate", g.targetDate ?: "")
+                    .put("parentGoalId", g.parentGoalId)
+                    .put("identityPillarId", g.identityPillarId)
+                    .put("reminders", reminderToJson(g.reminders) ?: JSONObject.NULL)
             )
         }
         prefs.edit().putString(KEY_GOALS, arr.toString()).commit()
@@ -1015,6 +1110,9 @@ class LocalGuestStore private constructor(context: Context) {
             (0 until arr.length()).map { i ->
                 val j = arr.getJSONObject(i)
                 val energy = if (j.has("energyScore") && !j.isNull("energyScore")) j.getInt("energyScore") else null
+                val alignment = if (j.has("identityAlignmentScore") && !j.isNull("identityAlignmentScore")) {
+                    j.getInt("identityAlignmentScore").coerceIn(1, 10)
+                } else null
                 PeriodReview(
                     id = j.getString("id"),
                     periodType = j.optString("periodType", GoalPeriodType.WEEKLY.name),
@@ -1023,7 +1121,8 @@ class LocalGuestStore private constructor(context: Context) {
                     misses = j.optString("misses", ""),
                     nextFocus = j.optString("nextFocus", ""),
                     energyScore = energy,
-                    lesson = j.optString("lesson", "")
+                    lesson = j.optString("lesson", ""),
+                    identityAlignmentScore = alignment
                 )
             }
         }.getOrDefault(emptyList())
@@ -1042,6 +1141,7 @@ class LocalGuestStore private constructor(context: Context) {
                     .put("nextFocus", r.nextFocus)
                     .put("energyScore", r.energyScore ?: JSONObject.NULL)
                     .put("lesson", r.lesson)
+                    .put("identityAlignmentScore", r.identityAlignmentScore ?: JSONObject.NULL)
             )
         }
         prefs.edit().putString(KEY_REVIEWS, arr.toString()).commit()
@@ -1098,6 +1198,104 @@ class LocalGuestStore private constructor(context: Context) {
         prefs.edit().putString(KEY_SCREEN_TIME, root.toString()).commit()
     }
 
+    private fun reminderToJson(cfg: ItemReminderConfig?): JSONObject? {
+        if (cfg == null) return null
+        return JSONObject()
+            .put("enabled", cfg.enabled)
+            .put("offsets", JSONArray(cfg.offsets))
+            .put("customHour", cfg.customHour ?: JSONObject.NULL)
+            .put("customMinute", cfg.customMinute ?: JSONObject.NULL)
+            .put("bypassQuietHours", cfg.bypassQuietHours)
+    }
+
+    private fun reminderFromJson(j: JSONObject): ItemReminderConfig {
+        val offArr = j.optJSONArray("offsets") ?: JSONArray()
+        val offsets = (0 until offArr.length()).mapNotNull { i -> offArr.optString(i).takeIf { it.isNotBlank() } }
+        val ch = if (j.has("customHour") && !j.isNull("customHour")) j.getInt("customHour") else null
+        val cm = if (j.has("customMinute") && !j.isNull("customMinute")) j.getInt("customMinute") else null
+        return ItemReminderConfig(
+            enabled = j.optBoolean("enabled", false),
+            offsets = offsets,
+            customHour = ch,
+            customMinute = cm,
+            bypassQuietHours = j.optBoolean("bypassQuietHours", false)
+        )
+    }
+
+    private fun readIdentityLocked(): PersonalIdentity {
+        val raw = prefs.getString(KEY_IDENTITY, null) ?: return PersonalIdentity()
+        return runCatching {
+            val j = JSONObject(raw)
+            val tagsArr = j.optJSONArray("patternTags") ?: JSONArray()
+            val tags = (0 until tagsArr.length()).mapNotNull { i -> tagsArr.optString(i).takeIf { it.isNotBlank() } }
+            val pArr = j.optJSONArray("pillars") ?: JSONArray()
+            val pillars = (0 until pArr.length()).mapNotNull { i ->
+                val o = pArr.optJSONObject(i) ?: return@mapNotNull null
+                IdentityPillar(
+                    id = o.optString("id", ""),
+                    label = o.optString("label", ""),
+                    iconName = o.optString("iconName", "WORKOUT"),
+                    why = o.optString("why", "")
+                )
+            }
+            val cpArr = j.optJSONArray("checkpoints") ?: JSONArray()
+            val cps = (0 until cpArr.length()).mapNotNull { i ->
+                val o = cpArr.optJSONObject(i) ?: return@mapNotNull null
+                IdentityCheckpoint(
+                    id = o.optString("id", ""),
+                    kind = o.optString("kind", "CURRENT"),
+                    statement = o.optString("statement", ""),
+                    savedAtIso = o.optString("savedAtIso", ""),
+                    savedAtEpochMs = o.optLong("savedAtEpochMs", 0L)
+                )
+            }
+            PersonalIdentity(
+                currentStatement = j.optString("currentStatement", ""),
+                patternTags = tags.take(PersonalIdentity.MAX_PATTERN_TAGS),
+                ifContinueText = j.optString("ifContinueText", ""),
+                ifContinueIsAiDraft = j.optBoolean("ifContinueIsAiDraft", false),
+                desiredStatement = j.optString("desiredStatement", ""),
+                pillars = pillars.take(PersonalIdentity.MAX_PILLARS),
+                checkpoints = cps.takeLast(PersonalIdentity.MAX_CHECKPOINTS),
+                todayCardDismissed = j.optBoolean("todayCardDismissed", false)
+            )
+        }.getOrDefault(PersonalIdentity())
+    }
+
+    private fun writeIdentityLocked(identity: PersonalIdentity) {
+        val pArr = JSONArray()
+        identity.pillars.take(PersonalIdentity.MAX_PILLARS).forEach { p ->
+            pArr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("label", p.label)
+                    .put("iconName", p.iconName)
+                    .put("why", p.why)
+            )
+        }
+        val cpArr = JSONArray()
+        identity.checkpoints.takeLast(PersonalIdentity.MAX_CHECKPOINTS).forEach { cp ->
+            cpArr.put(
+                JSONObject()
+                    .put("id", cp.id)
+                    .put("kind", cp.kind)
+                    .put("statement", cp.statement)
+                    .put("savedAtIso", cp.savedAtIso)
+                    .put("savedAtEpochMs", cp.savedAtEpochMs)
+            )
+        }
+        val j = JSONObject()
+            .put("currentStatement", identity.currentStatement)
+            .put("patternTags", JSONArray(identity.patternTags.take(PersonalIdentity.MAX_PATTERN_TAGS)))
+            .put("ifContinueText", identity.ifContinueText)
+            .put("ifContinueIsAiDraft", identity.ifContinueIsAiDraft)
+            .put("desiredStatement", identity.desiredStatement)
+            .put("pillars", pArr)
+            .put("checkpoints", cpArr)
+            .put("todayCardDismissed", identity.todayCardDismissed)
+        prefs.edit().putString(KEY_IDENTITY, j.toString()).commit()
+    }
+
     companion object {
         const val GUEST_UID = "local_guest"
         private const val PREFS_NAME = "sprintcircle_guest_store"
@@ -1108,6 +1306,7 @@ class LocalGuestStore private constructor(context: Context) {
         private const val KEY_GOALS = "goals"
         private const val KEY_REVIEWS = "reviews"
         private const val KEY_SCREEN_TIME = "screen_time"
+        private const val KEY_IDENTITY = "identity"
 
         @Volatile
         private var instance: LocalGuestStore? = null
