@@ -442,65 +442,21 @@ private fun SprintCircleAppRoot(
 
     val pendingAppUpdate = state.availableAppUpdate
     if (pendingAppUpdate != null && (!state.appUpdateDismissed || pendingAppUpdate.forceUpdate)) {
-        AlertDialog(
-            onDismissRequest = {
-                if (!pendingAppUpdate.forceUpdate) {
-                    viewModel.dismissAppUpdateDialog()
+        val safeUrl = pendingAppUpdate.apkUrl.takeIf { AppConfig.isSafeHttpsUrl(it) }
+            ?: AppConfig.GITHUB_RELEASES_URL
+        com.example.ui.settings.FullScreenUpdateScreen(
+            updateInfo = pendingAppUpdate,
+            onDownloadUpdate = {
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
+                    context.startActivity(intent)
+                }.onFailure {
+                    viewModel.showMessage("Couldn't open the download link on this device.")
                 }
             },
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.SystemUpdate,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            },
-            title = {
-                Text("Update available (v${pendingAppUpdate.latestVersionName.ifBlank { pendingAppUpdate.latestVersionCode.toString() }})")
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (pendingAppUpdate.releaseNotes.isNotBlank()) {
-                            pendingAppUpdate.releaseNotes
-                        } else {
-                            "A newer signed release of SprintCircle is ready to install."
-                        },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = "Your habits, encryption keys, and circles stay intact when updating over this app.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pendingAppUpdate.apkUrl))
-                            context.startActivity(intent)
-                        }.onFailure {
-                            viewModel.showMessage("Couldn't open the download link on this device.")
-                        }
-                    },
-                    modifier = Modifier.testTag("app_update_download_button")
-                ) {
-                    Text("Download update")
-                }
-            },
-            dismissButton = {
-                if (!pendingAppUpdate.forceUpdate) {
-                    TextButton(
-                        onClick = viewModel::dismissAppUpdateDialog,
-                        modifier = Modifier.testTag("app_update_later_button")
-                    ) {
-                        Text("Later")
-                    }
-                }
-            }
+            onDismiss = viewModel::dismissAppUpdateDialog
         )
+        return
     }
 
     when (state.authStage) {
