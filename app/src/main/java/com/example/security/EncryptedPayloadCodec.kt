@@ -153,6 +153,8 @@ object EncryptedPayloadCodec {
             .put("blocker", day.blocker)
             .put("tomorrowFocus", day.tomorrowFocus)
             .put("dailyNoteText", day.dailyNoteText.take(4000))
+            .put("isExcluded", day.isExcluded)
+            .put("excludeReason", day.excludeReason.take(80))
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "day"))
     }
 
@@ -173,7 +175,9 @@ object EncryptedPayloadCodec {
                 sleepHours = json.optNullableDouble("sleepHours"),
                 blocker = json.optString("blocker", ""),
                 tomorrowFocus = json.optString("tomorrowFocus", ""),
-                dailyNoteText = json.optString("dailyNoteText", "")
+                dailyNoteText = json.optString("dailyNoteText", ""),
+                isExcluded = json.optBoolean("isExcluded", false),
+                excludeReason = json.optString("excludeReason", "")
             )
         }.getOrDefault(day)
     }

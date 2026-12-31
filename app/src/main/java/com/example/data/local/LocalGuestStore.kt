@@ -302,7 +302,9 @@ class LocalGuestStore private constructor(context: Context) {
             sleepHours = day.sleepHours?.coerceIn(0.0, 24.0),
             blocker = day.blocker.take(200),
             tomorrowFocus = day.tomorrowFocus.take(200),
-            dailyNoteText = day.dailyNoteText.take(4000)
+            dailyNoteText = day.dailyNoteText.take(4000),
+            isExcluded = day.isExcluded,
+            excludeReason = day.excludeReason.take(80)
         )
         map[clean.date] = clean
         writeDaysLocked(sprintId, map)
@@ -905,7 +907,9 @@ class LocalGuestStore private constructor(context: Context) {
                     sleepHours = sleepHrs,
                     blocker = j.optString("blocker", ""),
                     tomorrowFocus = j.optString("tomorrowFocus", ""),
-                    dailyNoteText = j.optString("dailyNoteText", "")
+                    dailyNoteText = j.optString("dailyNoteText", ""),
+                    isExcluded = j.optBoolean("isExcluded", false),
+                    excludeReason = j.optString("excludeReason", "")
                 )
             }
             map
@@ -927,6 +931,8 @@ class LocalGuestStore private constructor(context: Context) {
                 .put("blocker", d.blocker)
                 .put("tomorrowFocus", d.tomorrowFocus)
                 .put("dailyNoteText", d.dailyNoteText)
+                .put("isExcluded", d.isExcluded)
+                .put("excludeReason", d.excludeReason)
             root.put(date, j)
         }
         prefs.edit().putString(keyDays(sprintId), root.toString()).commit()

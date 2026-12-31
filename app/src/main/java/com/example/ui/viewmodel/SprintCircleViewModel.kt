@@ -1714,6 +1714,36 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun setDayExcluded(
+        excluded: Boolean,
+        reason: String = "",
+        date: String = _uiState.value.selectedDate
+    ) {
+        val state = _uiState.value
+        val uid = state.userProfile?.uid ?: return
+        val sprintId = state.activeSprint?.id ?: return
+        val currentDay = state.myDays[date] ?: PersonalDay(id = date, date = date)
+        val updated = currentDay.copy(
+            date = date,
+            isExcluded = excluded,
+            excludeReason = if (excluded) reason.trim().take(80) else ""
+        )
+        _uiState.update { it.copy(myDays = it.myDays + (date to updated)) }
+        if (state.isGuest) {
+            guestStore.saveDay(sprintId, updated)
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                repository.savePersonalDay(uid, sprintId, updated)
+                scheduleDebouncedPublish()
+            }.onFailure { e ->
+                _uiState.update { it.copy(myDays = it.myDays + (date to currentDay)) }
+                showMessage("Could not update day: ${FirestoreErrorHandler.friendlyMessage(e)}")
+            }
+        }
+    }
+
     // =========================================================================
     // MULTI-CIRCLE ACTIONS, ROLES, INVITES & MUTUAL SHARING
     // =========================================================================

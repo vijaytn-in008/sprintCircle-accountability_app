@@ -1018,7 +1018,10 @@ private fun SprintCircleAppRoot(
                                                         )
                                                         viewModel.showMessage("Added task: $title")
                                                     },
-                                                    onOpenHelpBot = { showHelpBotDialog = true }
+                                                    onOpenHelpBot = { showHelpBotDialog = true },
+                                                    onSetDayExcluded = { excluded, reason ->
+                                                        viewModel.setDayExcluded(excluded, reason)
+                                                    }
                                                 )
 
                                                 HomeTab.PLAN -> PlanScreen(

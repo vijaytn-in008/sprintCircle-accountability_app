@@ -54,4 +54,21 @@ class SprintRepeatStatsUnitTest {
         assertEquals(2, stats.currentStreak) // Fri + Mon connected across weekend!
         assertEquals(6, stats.totalPossible) // 6 weekdays, not 8
     }
+
+    @Test
+    fun calculate_excludedEventDaySkippedFromStatsAndStreak() {
+        val sprint = PersonalSprint(id = "s1", startDate = "2027-01-01", endDate = "2027-01-03")
+        val habits = listOf(PersonalHabit(id = "h1", name = "Read", repeatType = RepeatType.EVERYDAY.name))
+        val days = mapOf(
+            "2027-01-01" to PersonalDay(date = "2027-01-01", doneHabitIds = listOf("h1")),
+            "2027-01-02" to PersonalDay(date = "2027-01-02", isExcluded = true, excludeReason = "Travel"),
+            "2027-01-03" to PersonalDay(date = "2027-01-03", doneHabitIds = listOf("h1"))
+        )
+
+        val stats = SprintStatsCalculator.calculate(sprint, habits, days, todayIso = "2027-01-03")
+        assertEquals(2, stats.totalPossible) // Jan 2 excluded!
+        assertEquals(2, stats.totalDone)
+        assertEquals(100, stats.overallRatePercent)
+        assertEquals(2, stats.currentStreak) // Streak preserved across Jan 2!
+    }
 }

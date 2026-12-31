@@ -178,7 +178,8 @@ fun TodayScreen(
     onConvertNoteToHabit: (String) -> Unit = {},
     onConvertNoteToGoal: (String) -> Unit = {},
     onConvertNoteToTask: (String) -> Unit = {},
-    onOpenHelpBot: () -> Unit = {}
+    onOpenHelpBot: () -> Unit = {},
+    onSetDayExcluded: (excluded: Boolean, reason: String) -> Unit = { _, _ -> }
 ) {
     val tokens = LocalSprintTokens.current
     val todayIso = remember { SprintDateUtils.todayIso() }
@@ -210,6 +211,7 @@ fun TodayScreen(
     // Edit habit & per-habit visibility sheet state
     var editingHabit by remember { mutableStateOf<PersonalHabit?>(null) }
     var visibilityHabit by remember { mutableStateOf<PersonalHabit?>(null) }
+    var showExcludeDayDialog by remember { mutableStateOf(false) }
 
     // Reflection local state (auto-saves smoothly)
     var freshnessVal by remember(selectedDate, day.freshness) {
@@ -541,6 +543,52 @@ fun TodayScreen(
                             IconButton(onClick = onDismissPartnerHint) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
                             }
+                        }
+                    }
+                }
+            }
+
+            item(key = "exclude_event_day_banner") {
+                SprintSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = if (day.isExcluded) {
+                                    "Event / Off day${day.excludeReason.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}"
+                                } else {
+                                    "Have an event or off day?"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (day.isExcluded) tokens.accent else tokens.textPrimary
+                            )
+                            Text(
+                                text = if (day.isExcluded) {
+                                    "Not counted in sprint % and won't break your streak."
+                                } else {
+                                    "Mark this day to exclude it from sprint %."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tokens.textSecondary
+                            )
+                        }
+                        if (day.isExcluded) {
+                            TextButton(
+                                onClick = { onSetDayExcluded(false, "") },
+                                modifier = Modifier.testTag("day_unexclude_button")
+                            ) { Text("Count day") }
+                        } else {
+                            TextButton(
+                                onClick = { showExcludeDayDialog = true },
+                                modifier = Modifier.testTag("day_exclude_button")
+                            ) { Text("Mark off", color = tokens.accent) }
                         }
                     }
                 }
@@ -1417,6 +1465,55 @@ fun TodayScreen(
                 onSetHabitPrivacy(habit.id, privacy, visibleToUids)
             },
             onDismiss = { visibilityHabit = null }
+        )
+    }
+
+    if (showExcludeDayDialog) {
+        val presets = listOf("Travel", "Event", "Sick day", "Rest day")
+        var reason by remember { mutableStateOf(day.excludeReason.ifBlank { presets.first() }) }
+        AlertDialog(
+            onDismissRequest = { showExcludeDayDialog = false },
+            title = { Text("Mark off / event day") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This day won't count against your sprint percentage or break your streak.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary
+                    )
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        presets.forEach { p ->
+                            FilterChip(
+                                selected = reason == p,
+                                onClick = { reason = p },
+                                label = { Text(p, maxLines = 1, softWrap = false) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it.take(80) },
+                        label = { Text("Reason (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSetDayExcluded(true, reason)
+                        showExcludeDayDialog = false
+                    }
+                ) { Text("Mark off", color = tokens.accent, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExcludeDayDialog = false }) { Text("Cancel") }
+            }
         )
     }
 
