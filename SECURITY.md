@@ -15,6 +15,14 @@ All data isolation, role boundaries, invite limits, **mutual selective sharing**
 | `users/{uid}` | **Owner only** (`get`); `list` denied (stores `e2eePublicKey` for ECDH) | Owner only | Owner only | Owner only |
 | `users/{uid}/vault/backup` | **Owner only** (`get`, `list`) — stores optional PBKDF2-HMAC-SHA256 passphrase-wrapped vault backup | Owner only | Owner only | Owner only |
 | `users/{uid}/identity/current` | **Owner only** (`get`, `list`) — AES-256-GCM encrypted (`enc`) current/desired identity statements, pattern tags, pillars & checkpoints | Owner only | Owner only | Owner only |
+| `users/{uid}/identitySharing/settings` | **Owner only** (`get`, `list`, `delete`) — separate audience settings (`ME_ONLY` default, `SELECTED_PEOPLE`, `CIRCLES`, `EVERYONE`) | Owner only | Owner only | Owner only |
+| `users/{uid}/blocks/{otherUid}` | **Owner only** (`get`, `list`, `delete`) — blocked users cannot invite, message, or view public profile | Owner only | Denied | Owner only |
+| `users/{uid}/circleInvites/{circleId}_{fromUid}` | **Recipient or Sender** (`get`, `list`) | Circle Owner/Admin only (if not blocked either way, ≤ 8d expiry) | Denied | Recipient or Sender |
+| `circles/{cid}/published/{ownerUid}/identity/current` | **Same-circle members** — encrypted with `circleKey` (`enc`) | `ownerUid` only | `ownerUid` only | `ownerUid` or Owner/Admin |
+| `handles/{handleLower}` | Signed-in `get` (exact lookup). **`list` allowed ONLY when `searchable == true`** (`PRIVATE` users never listable) | Owner only (`3–20` `[a-z0-9_]`) | Owner only | Owner only |
+| `publicProfiles/{uid}` | Signed-in `get` ONLY if not blocked either way; `list` denied. **Plaintext (NOT E2EE)** — contains ONLY fields explicitly set to `EVERYONE` (never `ifContinueText` or checkpoints) | Owner only | Owner only | Owner only |
+| `circleDirectory/{cid}` | Signed-in `get`, `list` — `name`, `description` (≤ 200), up to 3 `categories`, `joinMode`, approx `memberCount`, timestamps (never members/habits/enc) | Circle Owner/Admin only | Circle Owner/Admin only | Circle Owner/Admin only |
+| `reports/{reportId}` | **Denied for all clients** (admin console review only) | Any signed-in user (`reporterUid == auth.uid`) | Denied | Denied |
 | `users/{uid}/sprints/{sid}` (+ `habits/{hid}`, `days/{date}`) | **Owner only** (`get`, `list`) — AES-256-GCM encrypted (`enc`) with personal vault key | Owner only | Owner only (cannot unlock `sharedLocked`) | Owner only |
 | `users/{uid}/todos/{todoId}` | **Owner only** (AES-256-GCM encrypted, private by default) | Owner only | Owner only | Owner only |
 | `users/{uid}/scheduleEvents/{eventId}` | **Owner only** (AES-256-GCM encrypted private source of truth) | Owner only | Owner only | Owner only |

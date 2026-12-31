@@ -52,7 +52,8 @@ Powered by **Firebase AI Logic** with automatic fallback on transient errors/tim
 - **Personal Identity (`IdentityScreen`):** Private, vault-encrypted current/desired identity statements, up to 5 pattern tags, up to 5 icon-only pillars with weekly evidence, checkpoint timeline (last 20), optional `"AI draft, not a prediction"` reflection, and weekly 1–10 alignment slider.
 - **Long-Term & Short-Term Goals (`GoalsScreen`):** Weekly, Monthly, and Long-term goals (3m / 6m / 1y / custom date) with linked goals, tasks, blocks, habits, and a Goal Detail view.
 - **Enhanced Local Reminders (`ReminderEngine`):** Rolling 7-day `AlarmManager` window + daily `WorkManager` refill, quiet hours (22:00–07:00), offline `Done` / `Snooze` / `Open` actions, ID-only intents, generic lock-screen `"Reminder"`, and boot/timezone/package-replace rescheduling.
-- **Privacy Center (`PrivacyCenterScreen`):** Audit per-habit and per-circle sharing settings, manage active screen-time viewers, and back up or restore your encryption vault.
+- **Account Visibility, Direct Invites & Discovery (Phase 2):** Optional `@handle` + `PRIVATE` (default) / `PUBLIC` toggle, block list, owner/admin direct circle invitations inbox, opt-in `circleDirectory` discovery with filters (`Open` / `Needs approval`, category, size, active this week), explicit plaintext warning before publishing public identity fields, and `Report circle` / `Report person`.
+- **Privacy Center (`PrivacyCenterScreen`):** Audit per-habit, identity audience (`Who can see my identity`), and per-circle sharing settings, manage active screen-time viewers, and back up or restore your encryption vault.
 
 ---
 
