@@ -134,6 +134,8 @@ fun SettingsScreen(
     onUpdateReminderSettings: ((ReminderSettings) -> ReminderSettings) -> Unit = {},
     onSendTestNotification: () -> Unit = {},
     identitySummary: String = "",
+    onSetAccountVisibility: (com.example.data.model.AccountVisibility) -> Unit = {},
+    onClaimHandle: (String) -> Unit = {},
     onSaveProfile: (displayName: String, avatarColor: String) -> Unit,
     onSetHabitPrivacy: (habitId: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit = { _, _, _ -> },
     onUpdateCircleSharing: (
@@ -422,6 +424,22 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("profile_open_identity")
                             )
                         }
+                    }
+                }
+            }
+
+            // 3b. Phase 2: Account Visibility & @handle (optional, PRIVATE by default)
+            if (!isGuest && com.example.AppConfig.ENABLE_PUBLIC_ACCOUNTS) {
+                item(key = "settings_account_visibility") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SprintSectionHeader(title = "Account & Handle")
+                        com.example.ui.visibility.AccountAndHandleCard(
+                            currentHandle = userProfile.handle,
+                            visibility = com.example.data.model.AccountVisibility.fromRaw(userProfile.accountVisibility),
+                            busy = busy,
+                            onSetVisibility = onSetAccountVisibility,
+                            onClaimHandle = onClaimHandle
+                        )
                     }
                 }
             }

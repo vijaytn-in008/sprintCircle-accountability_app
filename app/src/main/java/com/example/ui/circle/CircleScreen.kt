@@ -213,7 +213,13 @@ fun CircleScreen(
     onSendPartnerQuestion: (circleId: String, recipientUid: String, recipientName: String, preset: PartnerQuestionPreset) -> Unit = { _, _, _, _ -> },
     onReplyInteraction: (PartnerInteraction, PartnerReplyOption) -> Unit = { _, _ -> },
     onDismissInteraction: (PartnerInteraction) -> Unit = {},
-    onQuickCheer: (circleId: String, ownerUid: String, date: String, emoji: String) -> Unit = { _, _, _, _ -> }
+    onQuickCheer: (circleId: String, ownerUid: String, date: String, emoji: String) -> Unit = { _, _, _, _ -> },
+    incomingCircleInvites: List<com.example.data.model.DirectCircleInvite> = emptyList(),
+    onAcceptDirectInvite: (com.example.data.model.DirectCircleInvite) -> Unit = {},
+    onDeclineDirectInvite: (com.example.data.model.DirectCircleInvite) -> Unit = {},
+    onOpenFindPeople: () -> Unit = {},
+    onOpenDiscoverCircles: () -> Unit = {},
+    onOpenCircleDiscoverySettings: (Circle) -> Unit = {}
 ) {
     val tokens = LocalSprintTokens.current
     val context = LocalContext.current
@@ -386,6 +392,43 @@ fun CircleScreen(
                                 } else mode.label
                             },
                             onSelect = { hubMode = it }
+                        )
+                    }
+
+                    // Phase 2: Find People / Discover Circles / Discovery settings
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (com.example.AppConfig.ENABLE_DIRECT_INVITES) {
+                            OutlinedButton(
+                                onClick = onOpenFindPeople,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Find people", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (com.example.AppConfig.ENABLE_CIRCLE_DISCOVERY) {
+                            OutlinedButton(
+                                onClick = onOpenDiscoverCircles,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Discover", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        val c = activeCircle
+                        if (com.example.AppConfig.ENABLE_CIRCLE_DISCOVERY && c != null && myMember?.circleRole() in listOf(CircleRole.OWNER, CircleRole.ADMIN)) {
+                            OutlinedButton(onClick = { onOpenCircleDiscoverySettings(c) }) {
+                                Text("List", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+
+                    if (incomingCircleInvites.isNotEmpty()) {
+                        com.example.ui.visibility.DirectInvitesInboxCard(
+                            invites = incomingCircleInvites,
+                            onAccept = onAcceptDirectInvite,
+                            onDecline = onDeclineDirectInvite
                         )
                     }
                 }

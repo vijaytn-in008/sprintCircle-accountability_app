@@ -115,12 +115,16 @@ fun PrivacyCenterScreen(
         shareReflections: ShareMode,
         shareReflectionsWith: List<String>
     ) -> Unit,
-    onUpdateScreenTimeGrant: (circleId: String, grantId: String, status: ScreenTimeGrantStatus, level: ScreenTimeLevel) -> Unit
+    onUpdateScreenTimeGrant: (circleId: String, grantId: String, status: ScreenTimeGrantStatus, level: ScreenTimeLevel) -> Unit,
+    identitySharing: com.example.data.model.IdentitySharingSettings = com.example.data.model.IdentitySharingSettings(),
+    onSaveIdentitySharing: (com.example.data.model.IdentitySharingSettings) -> Unit = {},
+    onUnpublishPublicIdentity: () -> Unit = {}
 ) {
     val tokens = LocalSprintTokens.current
     val context = LocalContext.current
     var editingSharingCircleId by remember { mutableStateOf<String?>(null) }
     var editingHabitVisibility by remember { mutableStateOf<PersonalHabit?>(null) }
+    var showIdentityAudienceDialog by remember { mutableStateOf(false) }
     var showPassphraseDialog by remember { mutableStateOf(false) }
     var showRecoveryKeyDialog by remember { mutableStateOf(false) }
 
@@ -216,6 +220,17 @@ fun PrivacyCenterScreen(
                         PostureStat("PRIVATE", "$privateHabitsCount", tokens.textSecondary)
                         PostureStat("ST VIEWERS", "${activeScreenTimeViewers.size}", tokens.accent)
                     }
+                }
+            }
+
+            // 2a. Phase 2: Who can see my identity
+            if (!isGuest && com.example.AppConfig.ENABLE_IDENTITY_SHARING) {
+                item(key = "pc_identity_visibility") {
+                    com.example.ui.visibility.IdentityVisibilityOverviewCard(
+                        settings = identitySharing,
+                        onManage = { showIdentityAudienceDialog = true },
+                        onUnpublishPublic = onUnpublishPublicIdentity
+                    )
                 }
             }
 
@@ -724,6 +739,20 @@ fun PrivacyCenterScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showPassphraseDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showIdentityAudienceDialog) {
+        val memberOpts = extractCircleMemberOptions(userProfile.uid, circles, membersByCircle)
+        com.example.ui.visibility.IdentityAudienceDialog(
+            initial = identitySharing,
+            circles = circles,
+            memberOptions = memberOpts,
+            onDismiss = { showIdentityAudienceDialog = false },
+            onSave = { next ->
+                onSaveIdentitySharing(next)
+                showIdentityAudienceDialog = false
             }
         )
     }

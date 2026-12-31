@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: SprintCircleViewModel = viewModel()
             val extViewModel: ExtendedFeaturesViewModel = viewModel()
+            val phase2ViewModel: com.example.ui.viewmodel.Phase2ViewModel = viewModel()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
             SprintCircleTheme(
@@ -149,7 +150,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 SprintCircleAppRoot(
                     viewModel = viewModel,
-                    extViewModel = extViewModel
+                    extViewModel = extViewModel,
+                    phase2ViewModel = phase2ViewModel
                 )
             }
         }
@@ -159,10 +161,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SprintCircleAppRoot(
     viewModel: SprintCircleViewModel,
-    extViewModel: ExtendedFeaturesViewModel
+    extViewModel: ExtendedFeaturesViewModel,
+    phase2ViewModel: com.example.ui.viewmodel.Phase2ViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val extState by extViewModel.uiState.collectAsStateWithLifecycle()
+    val phase2State by phase2ViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -174,6 +178,19 @@ private fun SprintCircleAppRoot(
     var activeSecondary by rememberSaveable { mutableStateOf<SecondaryScreen?>(null) }
     var sprintInitialPeerUid by rememberSaveable { mutableStateOf<String?>(null) }
     var showAiCreatorDialog by rememberSaveable { mutableStateOf(false) }
+    var showFindPeopleDialog by rememberSaveable { mutableStateOf(false) }
+    var showDiscoverDialog by rememberSaveable { mutableStateOf(false) }
+    var discoverySettingsCircle by remember { mutableStateOf<com.example.data.model.Circle?>(null) }
+
+    LaunchedEffect(state.userProfile?.uid, state.isGuest) {
+        phase2ViewModel.syncUser(state.userProfile?.uid, state.isGuest)
+    }
+
+    LaunchedEffect(phase2State.message) {
+        val m = phase2State.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(m)
+        phase2ViewModel.clearMessage()
+    }
 
     val openSprintAnalytics: (String?) -> Unit = { peerUid ->
         sprintInitialPeerUid = peerUid
@@ -847,7 +864,27 @@ private fun SprintCircleAppRoot(
                                                 onBack = { activeSecondary = null },
                                                 onSetHabitPrivacy = viewModel::setHabitPrivacy,
                                                 onUpdateCircleSharing = viewModel::updateCircleSharing,
-                                                onUpdateScreenTimeGrant = extViewModel::updateScreenTimeGrant
+                                                onUpdateScreenTimeGrant = extViewModel::updateScreenTimeGrant,
+                                                identitySharing = phase2State.identitySharing,
+                                                onSaveIdentitySharing = { next ->
+                                                    val trend = extState.personalReviews
+                                                        .filter { it.type() == com.example.data.model.GoalPeriodType.WEEKLY && it.identityAlignmentScore != null }
+                                                        .sortedBy { it.periodKey }
+                                                        .mapNotNull { it.identityAlignmentScore }
+                                                    val ev = extViewModel.computePillarEvidenceThisWeek(state.activeHabits, state.myDays, extState.personalSchedule)
+                                                    phase2ViewModel.saveIdentitySharing(
+                                                        uid = profile.uid,
+                                                        displayName = profile.displayName,
+                                                        avatarColor = profile.avatarColor,
+                                                        handle = profile.handle,
+                                                        identity = extState.identity,
+                                                        settings = next,
+                                                        alignmentTrend = trend,
+                                                        pillarEvidence = ev,
+                                                        joinedCircleIds = state.circles.map { it.id }
+                                                    )
+                                                },
+                                                onUnpublishPublicIdentity = { phase2ViewModel.unpublishPublicIdentity(profile.uid) }
                                             )
 
                                             null -> when (currentTab) {
@@ -1075,7 +1112,20 @@ private fun SprintCircleAppRoot(
                                                     onSendPartnerQuestion = extViewModel::sendPartnerQuestion,
                                                     onReplyInteraction = extViewModel::replyToPartnerInteraction,
                                                     onDismissInteraction = extViewModel::dismissPartnerInteraction,
-                                                    onQuickCheer = extViewModel::toggleDayCheer
+                                                    onQuickCheer = extViewModel::toggleDayCheer,
+                                                    incomingCircleInvites = phase2State.incomingInvites,
+                                                    onAcceptDirectInvite = { inv ->
+                                                        if (inv.inviteCode.isNotBlank()) {
+                                                            viewModel.joinCircleByCode(inv.inviteCode)
+                                                        } else {
+                                                            viewModel.showMessage("Ask ${inv.fromName} for the 6-character code for ${inv.circleName}.")
+                                                        }
+                                                        phase2ViewModel.declineDirectInvite(profile.uid, inv.id)
+                                                    },
+                                                    onDeclineDirectInvite = { inv -> phase2ViewModel.declineDirectInvite(profile.uid, inv.id) },
+                                                    onOpenFindPeople = { showFindPeopleDialog = true },
+                                                    onOpenDiscoverCircles = { showDiscoverDialog = true },
+                                                    onOpenCircleDiscoverySettings = { c -> discoverySettingsCircle = c }
                                                 )
 
                                                 HomeTab.PROFILE -> SettingsScreen(
@@ -1100,6 +1150,19 @@ private fun SprintCircleAppRoot(
                                                     identitySummary = extState.identity.desiredStatement,
                                                     onUpdateReminderSettings = viewModel::updateReminderSettings,
                                                     onSendTestNotification = viewModel::sendTestNotification,
+                                                    onSetAccountVisibility = { vis ->
+                                                        phase2ViewModel.setAccountVisibility(profile.uid, profile.handle, vis, profile.displayName, profile.avatarColor)
+                                                    },
+                                                    onClaimHandle = { h ->
+                                                        phase2ViewModel.claimOrChangeHandle(
+                                                            uid = profile.uid,
+                                                            oldHandle = profile.handle,
+                                                            newHandle = h,
+                                                            visibility = com.example.data.model.AccountVisibility.fromRaw(profile.accountVisibility),
+                                                            displayName = profile.displayName,
+                                                            avatarColor = profile.avatarColor
+                                                        )
+                                                    },
                                                     onSaveProfile = { name, color -> viewModel.saveProfile(name, color) },
                                                     onSetHabitPrivacy = viewModel::setHabitPrivacy,
                                                     onUpdateCircleSharing = viewModel::updateCircleSharing,
@@ -1128,6 +1191,75 @@ private fun SprintCircleAppRoot(
                                     // Floating busy overlay when AI is reading a file or prompt
                                     if (state.pdfImporting) {
                                         AiParsingOverlay(label = state.aiParsingLabel)
+                                    }
+
+                                    if (showFindPeopleDialog) {
+                                        com.example.ui.visibility.FindPeopleDialog(
+                                            circleName = state.activeCircle?.name,
+                                            myHandle = profile.handle,
+                                            exactResult = phase2State.exactLookupResult,
+                                            exactPublicProfile = phase2State.exactLookupPublicProfile,
+                                            searchResults = phase2State.searchResults,
+                                            blockedUids = phase2State.blockedUids,
+                                            onSearch = phase2ViewModel::findPeople,
+                                            onInvitePerson = { rec ->
+                                                val c = state.activeCircle ?: return@FindPeopleDialog
+                                                val code = state.activeCircleInvites.firstOrNull { it.isActive() }?.code.orEmpty()
+                                                phase2ViewModel.sendDirectInvite(c.id, c.name, profile.uid, profile.displayName, rec.uid, code)
+                                            },
+                                            onToggleBlock = { targetUid, alreadyBlocked ->
+                                                if (alreadyBlocked) phase2ViewModel.unblockUser(profile.uid, targetUid)
+                                                else phase2ViewModel.blockUser(profile.uid, targetUid)
+                                            },
+                                            onReportPerson = { targetUid, reason ->
+                                                phase2ViewModel.submitReport(profile.uid, "PERSON", targetUid, reason)
+                                            },
+                                            onDismiss = { showFindPeopleDialog = false }
+                                        )
+                                    }
+
+                                    if (showDiscoverDialog) {
+                                        com.example.ui.visibility.DiscoverCirclesDialog(
+                                            entries = phase2State.directoryEntries,
+                                            loading = phase2State.directoryLoading,
+                                            hasMore = phase2State.directoryHasMore,
+                                            onRefresh = phase2ViewModel::loadDirectoryFirstPage,
+                                            onLoadMore = phase2ViewModel::loadDirectoryNextPage,
+                                            onJoinOpen = { entry ->
+                                                viewModel.showMessage("Open circle '${entry.name}': ask an admin for the join code. Sharing defaults to None.")
+                                            },
+                                            onRequestApproval = { entry, note ->
+                                                val suffix = if (note.isNotBlank()) " Note saved locally." else ""
+                                                viewModel.showMessage("Request pending for '${entry.name}'.$suffix Ask an owner for a circle code to complete approval.")
+                                            },
+                                            onReportCircle = { cid, reason ->
+                                                phase2ViewModel.submitReport(profile.uid, "CIRCLE", cid, reason)
+                                            },
+                                            onDismiss = { showDiscoverDialog = false }
+                                        )
+                                    }
+
+                                    discoverySettingsCircle?.let { targetCircle ->
+                                        com.example.ui.visibility.CircleDiscoverySettingsDialog(
+                                            circleName = targetCircle.name,
+                                            initialListed = false,
+                                            initialMode = com.example.data.model.CircleJoinMode.INVITE_ONLY,
+                                            initialDescription = "",
+                                            initialCategories = emptyList(),
+                                            onDismiss = { discoverySettingsCircle = null },
+                                            onSave = { listed, mode, desc, cats ->
+                                                phase2ViewModel.publishCircleDirectory(
+                                                    circleId = targetCircle.id,
+                                                    listed = listed,
+                                                    name = targetCircle.name,
+                                                    description = desc,
+                                                    categories = cats,
+                                                    joinMode = mode,
+                                                    memberCount = targetCircle.memberUids.size.coerceAtLeast(1)
+                                                )
+                                                discoverySettingsCircle = null
+                                            }
+                                        )
                                     }
                                 }
                             }
