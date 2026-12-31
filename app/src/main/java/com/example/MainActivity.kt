@@ -187,6 +187,9 @@ private fun SprintCircleAppRoot(
     var showDiscoverDialog by rememberSaveable { mutableStateOf(false) }
     var showChatInboxDialog by rememberSaveable { mutableStateOf(false) }
     var showHelpBotDialog by rememberSaveable { mutableStateOf(false) }
+    var showWhatsNewDialog by remember {
+        mutableStateOf(com.example.ui.settings.WhatsNewPrefs.shouldShow(context))
+    }
     var discoverySettingsCircle by remember { mutableStateOf<com.example.data.model.Circle?>(null) }
 
     LaunchedEffect(state.userProfile?.uid, state.isGuest) {
@@ -1286,6 +1289,21 @@ private fun SprintCircleAppRoot(
                                     // Floating busy overlay when AI is reading a file or prompt
                                     if (state.pdfImporting) {
                                         AiParsingOverlay(label = state.aiParsingLabel)
+                                    }
+
+                                    if (showWhatsNewDialog) {
+                                        com.example.ui.settings.WhatsNewDialog(
+                                            needsIdentitySetup = extState.identityLoaded && !extState.identity.hasAnyIdentity(),
+                                            onSetupIdentity = {
+                                                com.example.ui.settings.WhatsNewPrefs.markSeen(context)
+                                                showWhatsNewDialog = false
+                                                activeSecondary = SecondaryScreen.IDENTITY
+                                            },
+                                            onDismiss = {
+                                                com.example.ui.settings.WhatsNewPrefs.markSeen(context)
+                                                showWhatsNewDialog = false
+                                            }
+                                        )
                                     }
 
                                     if (showHelpBotDialog) {

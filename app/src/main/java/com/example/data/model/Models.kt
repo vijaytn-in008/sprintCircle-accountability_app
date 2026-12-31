@@ -721,7 +721,6 @@ object SprintStatsCalculator {
         if (activeHabits.isEmpty()) {
             return SprintStats(0, 0, 0, 0, 0, 0, 0)
         }
-        val activeIds = activeHabits.map { it.id }.toSet()
         val allDates = SprintDateUtils.datesInRange(sprint.startDate, sprint.endDate)
         val referenceDate = when {
             allDates.isEmpty() -> todayIso
@@ -731,24 +730,40 @@ object SprintStatsCalculator {
         }
         val elapsedDates = allDates.filter { it <= referenceDate }.ifEmpty { listOf(referenceDate) }
 
+        // Respect each habit's repeat schedule (EVERYDAY, WEEKDAYS, WEEKENDS, SPECIFIC_DAYS)
+        fun scheduledIdsOn(date: String): Set<String> =
+            activeHabits.filter {
+                RepeatScheduleHelper.matchesDate(it.repeatType, it.repeatDays, date)
+            }.map { it.id }.toSet()
+
         var totalDone = 0
+        var totalPossible = 0
         elapsedDates.forEach { date ->
+            val scheduledIds = scheduledIdsOn(date)
+            totalPossible += scheduledIds.size
             val day = daysByDate[date]
-            if (day != null) {
-                totalDone += day.doneHabitIds.count { it in activeIds }
+            if (day != null && scheduledIds.isNotEmpty()) {
+                totalDone += day.doneHabitIds.count { it in scheduledIds }
             }
         }
-        val totalPossible = elapsedDates.size * activeHabits.size
         val overallRate = if (totalPossible > 0) ((totalDone * 100.0) / totalPossible).toInt() else 0
 
-        val refDayDone = daysByDate[referenceDate]?.doneHabitIds?.count { it in activeIds } ?: 0
-        val todayPercent = ((refDayDone * 100.0) / activeHabits.size).toInt().coerceIn(0, 100)
+        val refScheduledIds = scheduledIdsOn(referenceDate)
+        val refDayDone = if (refScheduledIds.isNotEmpty()) {
+            daysByDate[referenceDate]?.doneHabitIds?.count { it in refScheduledIds } ?: 0
+        } else 0
+        val todayPercent = if (refScheduledIds.isNotEmpty()) {
+            ((refDayDone * 100.0) / refScheduledIds.size).toInt().coerceIn(0, 100)
+        } else 0
 
         var streak = 0
         val descDates = elapsedDates.reversed()
         for ((idx, date) in descDates.withIndex()) {
-            val doneCount = daysByDate[date]?.doneHabitIds?.count { it in activeIds } ?: 0
-            val rate = doneCount.toDouble() / activeHabits.size.toDouble()
+            val scheduledIds = scheduledIdsOn(date)
+            // Rest days with zero scheduled habits do not break the streak
+            if (scheduledIds.isEmpty()) continue
+            val doneCount = daysByDate[date]?.doneHabitIds?.count { it in scheduledIds } ?: 0
+            val rate = doneCount.toDouble() / scheduledIds.size.toDouble()
             if (rate >= AppConfig.STREAK_THRESHOLD) {
                 streak++
             } else {
@@ -759,13 +774,15 @@ object SprintStatsCalculator {
 
         val weekDates = elapsedDates.takeLast(7)
         var weekDone = 0
+        var weekPossible = 0
         weekDates.forEach { date ->
+            val scheduledIds = scheduledIdsOn(date)
+            weekPossible += scheduledIds.size
             val day = daysByDate[date]
-            if (day != null) {
-                weekDone += day.doneHabitIds.count { it in activeIds }
+            if (day != null && scheduledIds.isNotEmpty()) {
+                weekDone += day.doneHabitIds.count { it in scheduledIds }
             }
         }
-        val weekPossible = weekDates.size * activeHabits.size
         val weekAvg = if (weekPossible > 0) ((weekDone * 100.0) / weekPossible).toInt().coerceIn(0, 100) else 0
 
         return SprintStats(
