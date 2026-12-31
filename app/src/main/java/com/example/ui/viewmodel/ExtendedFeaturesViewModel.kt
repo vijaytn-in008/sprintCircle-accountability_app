@@ -86,6 +86,10 @@ data class ExtendedFeaturesUiState(
     // Prompt 4: Day Cheers (keyed by "ownerUid:date" in active circle)
     val cheersByOwnerDate: Map<String, List<DayCheer>> = emptyMap(),
 
+    // Phase 1: Personal Identity (private & encrypted, owner-only)
+    val identity: com.example.data.model.PersonalIdentity = com.example.data.model.PersonalIdentity(),
+    val identityLoaded: Boolean = false,
+
     val message: String? = null
 ) {
     val todayScreenTime: PersonalScreenTime?
@@ -121,6 +125,10 @@ data class ExtendedFeaturesUiState(
 class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = ExtendedFeaturesRepository(application)
+    private val identityRepo = com.example.data.repository.IdentityRepository(
+        com.google.firebase.firestore.FirebaseFirestore.getInstance(application.getString(com.example.R.string.firestore_database_id)),
+        com.example.security.VaultKeyManager.getInstance(application)
+    )
     private val guestStore = LocalGuestStore.getInstance(application)
 
     private val _uiState = MutableStateFlow(ExtendedFeaturesUiState())
@@ -246,7 +254,9 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
             personalGoals = guestStore.getGoals(),
             personalReviews = guestStore.getReviews(),
             hasUsageAccess = ScreenTimeUsageReader.hasUsageAccess(getApplication()),
-            personalScreenTimeByDate = guestStore.getScreenTimeByDate()
+            personalScreenTimeByDate = guestStore.getScreenTimeByDate(),
+            identity = guestStore.getIdentity(),
+            identityLoaded = true
         )
     }
 
@@ -307,6 +317,15 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
                         _uiState.update { it.copy(personalScreenTimeByDate = byDate) }
                         reconcileScreenTimePublishingForAllCircles()
                     }
+            }
+            if (com.example.AppConfig.ENABLE_IDENTITY) {
+                launch {
+                    identityRepo.observeIdentity(uid)
+                        .catch { Log.w(TAG, "identity error", it) }
+                        .collect { id ->
+                            _uiState.update { it.copy(identity = id, identityLoaded = true) }
+                        }
+                }
             }
         }
     }
@@ -1043,21 +1062,163 @@ class ExtendedFeaturesViewModel(application: Application) : AndroidViewModel(app
         misses: String,
         nextFocus: String,
         energyScore: Int? = null,
-        lesson: String = ""
+        lesson: String = "",
+        identityAlignmentScore: Int? = null
     ) {
         if (currentIsGuest) {
-            val next = guestStore.savePeriodReview(periodType, periodKey, wins, misses, nextFocus, energyScore, lesson)
+            val next = guestStore.savePeriodReview(periodType, periodKey, wins, misses, nextFocus, energyScore, lesson, identityAlignmentScore)
             _uiState.update { it.copy(personalReviews = next) }
             return
         }
         val uid = currentUid ?: return
         viewModelScope.launch {
             try {
-                repo.savePeriodReview(uid, periodType, periodKey, wins, misses, nextFocus, energyScore, lesson)
+                repo.savePeriodReview(uid, periodType, periodKey, wins, misses, nextFocus, energyScore, lesson, identityAlignmentScore)
                 scheduleDebouncedReviewsPublish()
             } catch (e: Exception) {
                 emitMessage(FirestoreErrorHandler.friendlyMessage(e))
             }
+        }
+    }
+
+    fun addLongTermGoal(
+        title: String,
+        description: String,
+        targetDate: String,
+        category: String,
+        identityPillarId: String,
+        actionStep: String,
+        reminders: com.example.data.model.ItemReminderConfig?
+    ) {
+        if (title.isBlank()) return
+        val periodKey = com.example.data.model.PeriodUtils.currentMonthKey()
+        if (currentIsGuest) {
+            val next = guestStore.addGoal(
+                title = title,
+                periodType = GoalPeriodType.MONTHLY,
+                periodKey = periodKey,
+                description = description,
+                dueDate = targetDate,
+                reminderDaysBefore = 3,
+                actionStep = actionStep,
+                milestones = emptyList(),
+                category = category,
+                horizon = com.example.data.model.GoalHorizon.LONG_TERM.name,
+                targetDate = targetDate,
+                identityPillarId = identityPillarId,
+                reminders = reminders
+            )
+            _uiState.update { it.copy(personalGoals = next) }
+            return
+        }
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                repo.addGoal(
+                    uid = uid,
+                    title = title,
+                    periodType = GoalPeriodType.MONTHLY,
+                    periodKey = periodKey,
+                    description = description,
+                    dueDate = targetDate,
+                    reminderDaysBefore = 3,
+                    actionStep = actionStep,
+                    milestones = emptyList(),
+                    category = category,
+                    horizon = com.example.data.model.GoalHorizon.LONG_TERM.name,
+                    targetDate = targetDate,
+                    identityPillarId = identityPillarId,
+                    reminders = reminders
+                )
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun saveIdentity(identity: com.example.data.model.PersonalIdentity) {
+        val clean = com.example.data.repository.IdentityRepository.sanitizeIdentity(identity)
+        if (currentIsGuest) {
+            val saved = guestStore.saveIdentity(clean)
+            _uiState.update { it.copy(identity = saved, identityLoaded = true) }
+            emitMessage("Identity saved locally.")
+            return
+        }
+        val uid = currentUid ?: return
+        _uiState.update { it.copy(identity = clean, identityLoaded = true) }
+        viewModelScope.launch {
+            try {
+                identityRepo.saveIdentity(uid, clean)
+                emitMessage("Identity saved privately.")
+            } catch (e: Exception) {
+                emitMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
+    fun dismissTodayIdentityCard() {
+        val curr = _uiState.value.identity
+        if (currentIsGuest) {
+            val saved = guestStore.dismissTodayIdentityCard()
+            _uiState.update { it.copy(identity = saved, identityLoaded = true) }
+            return
+        }
+        val uid = currentUid ?: return
+        val updated = curr.copy(todayCardDismissed = true)
+        _uiState.update { it.copy(identity = updated, identityLoaded = true) }
+        viewModelScope.launch {
+            runCatching { identityRepo.dismissTodayIdentityCard(uid, curr) }
+        }
+    }
+
+    fun updateTodoAndScheduleReminders(
+        reminderSettings: com.example.data.local.ReminderSettings,
+        habits: List<com.example.data.model.PersonalHabit>,
+        doneHabitIdsToday: Set<String>,
+        checkedInToday: Boolean
+    ) {
+        if (!com.example.AppConfig.ENABLE_ENHANCED_REMINDERS) return
+        val st = _uiState.value
+        com.example.data.notifications.ReminderEngine.syncSchedule(
+            context = getApplication(),
+            settings = reminderSettings,
+            habits = habits,
+            doneHabitIdsToday = doneHabitIdsToday,
+            todos = st.personalTodos,
+            events = st.personalSchedule,
+            goals = st.personalGoals,
+            checkedInToday = checkedInToday
+        )
+    }
+
+    fun computePillarEvidenceThisWeek(
+        habits: List<com.example.data.model.PersonalHabit>,
+        daysByDate: Map<String, com.example.data.model.PersonalDay>,
+        scheduleEvents: List<ScheduleEvent>
+    ): List<com.example.data.model.PillarEvidence> {
+        val pillars = _uiState.value.identity.pillars
+        if (pillars.isEmpty()) return emptyList()
+        val today = java.time.LocalDate.now()
+        val weekStart = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+        val weekDates = (0L..6L).map { weekStart.plusDays(it).toString() }.toSet()
+        val todos = _uiState.value.personalTodos
+        return pillars.map { p ->
+            val pillarHabitIds = habits.filter { it.identityPillarId == p.id }.map { it.id }.toSet()
+            val habitsTicked = weekDates.sumOf { d ->
+                daysByDate[d]?.doneHabitIds?.count { it in pillarHabitIds } ?: 0
+            }
+            val tasksDone = todos.count { it.identityPillarId == p.id && it.done }
+            val blocksDone = scheduleEvents.count { ev ->
+                ev.identityPillarId == p.id &&
+                    ev.date in weekDates &&
+                    (ev.date < today.toString() || ev.date == today.toString())
+            }
+            com.example.data.model.PillarEvidence(
+                pillar = p,
+                habitsTickedThisWeek = habitsTicked,
+                tasksDoneThisWeek = tasksDone,
+                blocksCompletedThisWeek = blocksDone
+            )
         }
     }
 

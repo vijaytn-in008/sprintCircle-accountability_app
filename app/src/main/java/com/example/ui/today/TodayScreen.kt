@@ -161,6 +161,12 @@ fun TodayScreen(
     onOpenSprintAnalytics: () -> Unit = {},
     onOpenScreenTime: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
+    showIdentityPromptCard: Boolean = false,
+    onOpenIdentity: () -> Unit = {},
+    onDismissIdentityCard: () -> Unit = {},
+    identityPillars: List<com.example.data.model.IdentityPillar> = emptyList(),
+    goalsForLinking: List<PersonalGoal> = emptyList(),
+    onUpdateHabitExtras: (habitId: String, linkedGoalId: String, identityPillarId: String, reminders: com.example.data.model.ItemReminderConfig?) -> Unit = { _, _, _, _ -> },
     circleMemberOptions: List<CircleMemberOption> = emptyList(),
     incomingInteractions: List<PartnerInteraction> = emptyList(),
     circleNameById: Map<String, String> = emptyMap(),
@@ -521,6 +527,51 @@ fun TodayScreen(
                                 onGoToCircleInvite()
                             }) { Text("Invite") }
                             IconButton(onClick = onDismissPartnerHint) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Dismissible "Set your identity" card (existing users / onboarding skippers; dismiss = never again)
+            if (showIdentityPromptCard && com.example.AppConfig.ENABLE_IDENTITY) {
+                item(key = "set_identity_card") {
+                    SprintSurface(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = tokens.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Set your identity",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tokens.textPrimary
+                                )
+                                Text(
+                                    text = "Define who you are now and who you want to become (private & encrypted).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textSecondary
+                                )
+                            }
+                            TextButton(onClick = onOpenIdentity) {
+                                Text("Set", maxLines = 1, softWrap = false)
+                            }
+                            IconButton(
+                                onClick = onDismissIdentityCard,
+                                modifier = Modifier.testTag("dismiss_identity_card")
+                            ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
                             }
                         }
@@ -1287,9 +1338,12 @@ fun TodayScreen(
         EditHabitDialog(
             habit = habit,
             memberOptions = circleMemberOptions,
+            goalsForLinking = goalsForLinking,
+            identityPillars = identityPillars,
             onDismiss = { editingHabit = null },
-            onSave = { name, type, identity, target, privacy, visibleToUids, category, repeatType, repeatDays ->
+            onSave = { name, type, identity, target, privacy, visibleToUids, category, repeatType, repeatDays, linkedGoalId, identityPillarId, reminders ->
                 onUpdateHabit(habit.id, name, type, identity, target, privacy, visibleToUids, category, repeatType, repeatDays)
+                onUpdateHabitExtras(habit.id, linkedGoalId, identityPillarId, reminders)
                 editingHabit = null
             },
             onArchive = {
@@ -1457,8 +1511,10 @@ private fun CompactHabitRow(
 private fun EditHabitDialog(
     habit: PersonalHabit,
     memberOptions: List<CircleMemberOption>,
+    goalsForLinking: List<PersonalGoal> = emptyList(),
+    identityPillars: List<com.example.data.model.IdentityPillar> = emptyList(),
     onDismiss: () -> Unit,
-    onSave: (name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>, category: String, repeatType: String, repeatDays: List<Int>) -> Unit,
+    onSave: (name: String, type: HabitType, identity: String, target: String, privacy: HabitPrivacy, visibleToUids: List<String>, category: String, repeatType: String, repeatDays: List<Int>, linkedGoalId: String, identityPillarId: String, reminders: com.example.data.model.ItemReminderConfig?) -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1471,6 +1527,9 @@ private fun EditHabitDialog(
     var repeatDays by remember { mutableStateOf(habit.repeatDays) }
     var privacy by remember { mutableStateOf(habit.habitPrivacy()) }
     var visibleToUids by remember { mutableStateOf(habit.visibleToUids) }
+    var linkedGoalId by remember { mutableStateOf(habit.linkedGoalId) }
+    var identityPillarId by remember { mutableStateOf(habit.identityPillarId) }
+    var reminderCfg by remember { mutableStateOf(habit.reminders ?: com.example.data.model.ItemReminderConfig()) }
     var showPeopleSheet by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -1528,6 +1587,25 @@ private fun EditHabitDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                com.example.ui.components.GoalLinkChipRow(
+                    goals = goalsForLinking,
+                    selectedGoalId = linkedGoalId,
+                    onSelect = { linkedGoalId = it }
+                )
+                com.example.ui.components.IdentityPillarChipRow(
+                    pillars = identityPillars,
+                    selectedPillarId = identityPillarId,
+                    onSelect = { identityPillarId = it }
+                )
+                if (com.example.AppConfig.ENABLE_ENHANCED_REMINDERS) {
+                    com.example.ui.components.ReminderConfigEditor(
+                        config = reminderCfg,
+                        onChange = { reminderCfg = it },
+                        defaultHour = 9,
+                        defaultMinute = 0,
+                        showOffsets = false
+                    )
+                }
                 Text("Privacy", style = MaterialTheme.typography.labelLarge)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1606,7 +1684,10 @@ private fun EditHabitDialog(
                         if (privacy == HabitPrivacy.SELECTED) visibleToUids else emptyList(),
                         category,
                         repeatType.name,
-                        repeatDays
+                        repeatDays,
+                        linkedGoalId,
+                        identityPillarId,
+                        reminderCfg.takeIf { it.enabled }
                     )
                 },
                 enabled = name.trim().isNotEmpty()

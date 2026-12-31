@@ -2005,7 +2005,10 @@ private fun TodoEditorDialog(
                                 selected = linkedGoalId == g.id,
                                 onClick = { linkedGoalId = if (linkedGoalId == g.id) "" else g.id },
                                 leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                                label = { Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                label = {
+                                    val suffix = if (g.goalHorizon() == com.example.data.model.GoalHorizon.LONG_TERM) " · LT" else ""
+                                    Text("${g.title}$suffix", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
                             )
                         }
                     }
@@ -2417,7 +2420,10 @@ private fun ScheduleEventEditorDialog(
                                         if (category.isBlank() && g.category.isNotBlank()) category = g.category
                                     }
                                 },
-                                label = { Text(g.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                label = {
+                                    val suffix = if (g.goalHorizon() == com.example.data.model.GoalHorizon.LONG_TERM) " · LT" else ""
+                                    Text("${g.title}$suffix", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
                             )
                         }
                     }

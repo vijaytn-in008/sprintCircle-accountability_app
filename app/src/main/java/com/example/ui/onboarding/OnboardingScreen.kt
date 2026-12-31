@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -92,9 +93,13 @@ fun OnboardingScreen(
     onJoinCircle: (code: String, onDone: () -> Unit) -> Unit,
     onPickPdf: () -> Unit,
     onOpenAiCreator: () -> Unit = {},
+    onSaveIdentity: (com.example.data.model.PersonalIdentity) -> Unit = {},
+    initialIdentity: com.example.data.model.PersonalIdentity = com.example.data.model.PersonalIdentity(),
     onFinishOnboarding: () -> Unit
 ) {
     val tokens = LocalSprintTokens.current
+    val includeIdentity = com.example.AppConfig.ENABLE_IDENTITY
+    val totalSteps = if (includeIdentity) 5 else 3
     var step by rememberSaveable { mutableIntStateOf(0) }
     var displayName by rememberSaveable(userProfile.uid) {
         mutableStateOf(userProfile.displayName.ifBlank { "" })
@@ -102,6 +107,8 @@ fun OnboardingScreen(
     var selectedColor by rememberSaveable(userProfile.uid) {
         mutableStateOf(userProfile.avatarColor.ifBlank { AvatarPaletteHex.first() })
     }
+    var currentIdStatement by rememberSaveable { mutableStateOf(initialIdentity.currentStatement) }
+    var desiredIdStatement by rememberSaveable { mutableStateOf(initialIdentity.desiredStatement) }
     var circleMode by rememberSaveable { mutableStateOf<String?>(null) } // "CREATE" or "JOIN"
     var circleName by rememberSaveable { mutableStateOf("") }
     var inviteCode by rememberSaveable { mutableStateOf("") }
@@ -149,7 +156,7 @@ fun OnboardingScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        repeat(3) { idx ->
+                        repeat(totalSteps) { idx ->
                             val active = idx <= step
                             Box(
                                 modifier = Modifier
@@ -165,7 +172,7 @@ fun OnboardingScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     Text(
-                        text = "${step + 1}/3",
+                        text = "${step + 1}/$totalSteps",
                         style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
                         color = tokens.textSecondary,
                         modifier = Modifier.width(48.dp),
@@ -176,8 +183,8 @@ fun OnboardingScreen(
                 Spacer(Modifier.height(18.dp))
 
                 AnimatedContent(targetState = step, label = "onboarding_step") { currentStep ->
-                    when (currentStep) {
-                        0 -> StepOneProfile(
+                    when {
+                        currentStep == 0 -> StepOneProfile(
                             displayName = displayName,
                             photoUrl = userProfile.photoUrl,
                             selectedColor = selectedColor,
@@ -191,7 +198,52 @@ fun OnboardingScreen(
                             }
                         )
 
-                        1 -> StepTwoCircle(
+                        includeIdentity && currentStep == 1 -> StepIdentityPrompt(
+                            title = "Who are you now?",
+                            subtitle = "Private and encrypted. Only you see this.",
+                            label = "Right now I am someone who…",
+                            value = currentIdStatement,
+                            onValueChange = { currentIdStatement = it.take(280) },
+                            onContinue = {
+                                if (currentIdStatement.isNotBlank()) {
+                                    val cps = com.example.data.model.PersonalIdentity.appendCheckpointIfChanged(
+                                        initialIdentity.checkpoints, "CURRENT", initialIdentity.currentStatement, currentIdStatement
+                                    )
+                                    onSaveIdentity(initialIdentity.copy(currentStatement = currentIdStatement.trim(), checkpoints = cps))
+                                }
+                                step = 2
+                            },
+                            onSkip = { step = 2 }
+                        )
+
+                        includeIdentity && currentStep == 2 -> StepIdentityPrompt(
+                            title = "Who do you want to become?",
+                            subtitle = "This guides your weekly alignment and long-term goals.",
+                            label = "I want to become someone who…",
+                            value = desiredIdStatement,
+                            onValueChange = { desiredIdStatement = it.take(280) },
+                            onContinue = {
+                                if (desiredIdStatement.isNotBlank()) {
+                                    var cps = com.example.data.model.PersonalIdentity.appendCheckpointIfChanged(
+                                        initialIdentity.checkpoints, "CURRENT", initialIdentity.currentStatement, currentIdStatement
+                                    )
+                                    cps = com.example.data.model.PersonalIdentity.appendCheckpointIfChanged(
+                                        cps, "DESIRED", initialIdentity.desiredStatement, desiredIdStatement
+                                    )
+                                    onSaveIdentity(
+                                        initialIdentity.copy(
+                                            currentStatement = currentIdStatement.trim(),
+                                            desiredStatement = desiredIdStatement.trim(),
+                                            checkpoints = cps
+                                        )
+                                    )
+                                }
+                                step = 3
+                            },
+                            onSkip = { step = 3 }
+                        )
+
+                        currentStep == (if (includeIdentity) 3 else 1) -> StepTwoCircle(
                             isGuest = isGuest,
                             hasCircle = hasCircle,
                             circleMode = circleMode,
@@ -204,12 +256,12 @@ fun OnboardingScreen(
                                 inviteCode = AppConfig.sanitizeInviteCodeInput(raw)
                             },
                             onCreate = {
-                                onCreateCircle(circleName.trim()) { step = 2 }
+                                onCreateCircle(circleName.trim()) { step = if (includeIdentity) 4 else 2 }
                             },
                             onJoin = {
-                                onJoinCircle(inviteCode) { step = 2 }
+                                onJoinCircle(inviteCode) { step = if (includeIdentity) 4 else 2 }
                             },
-                            onSkip = { step = 2 }
+                            onSkip = { step = if (includeIdentity) 4 else 2 }
                         )
 
                         else -> StepThreeHabits(
@@ -222,6 +274,57 @@ fun OnboardingScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StepIdentityPrompt(
+    title: String,
+    subtitle: String,
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onContinue: () -> Unit,
+    onSkip: () -> Unit
+) {
+    val tokens = LocalSprintTokens.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = tokens.textPrimary,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = tokens.textSecondary,
+            textAlign = TextAlign.Center
+        )
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text(label) },
+            minLines = 3,
+            maxLines = 5,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = onContinue,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text("Continue", maxLines = 1, softWrap = false)
+        }
+        TextButton(onClick = onSkip) {
+            Text("Skip", maxLines = 1, softWrap = false)
         }
     }
 }

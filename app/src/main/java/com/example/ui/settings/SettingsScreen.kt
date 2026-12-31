@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -129,6 +130,10 @@ fun SettingsScreen(
     onOpenSprintAnalytics: () -> Unit = {},
     onOpenScreenTime: () -> Unit = {},
     onOpenPrivacyCenter: () -> Unit = {},
+    onOpenIdentity: () -> Unit = {},
+    onUpdateReminderSettings: ((ReminderSettings) -> ReminderSettings) -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
+    identitySummary: String = "",
     onSaveProfile: (displayName: String, avatarColor: String) -> Unit,
     onSetHabitPrivacy: (habitId: String, privacy: HabitPrivacy, visibleToUids: List<String>) -> Unit = { _, _, _ -> },
     onUpdateCircleSharing: (
@@ -404,6 +409,19 @@ fun SettingsScreen(
                             onClick = onOpenPrivacyCenter,
                             modifier = Modifier.testTag("profile_open_privacy_center")
                         )
+                        if (com.example.AppConfig.ENABLE_IDENTITY) {
+                            SprintDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            HubNavRow(
+                                icon = Icons.Rounded.Person,
+                                iconTint = tokens.accent,
+                                iconBg = tokens.accentSubtle,
+                                title = "My identity",
+                                subtitle = identitySummary.ifBlank { "Current & desired statements, pillars & timeline" },
+                                trailingBadge = if (identitySummary.isBlank()) "Set" else "Edit",
+                                onClick = onOpenIdentity,
+                                modifier = Modifier.testTag("profile_open_identity")
+                            )
+                        }
                     }
                 }
             }
@@ -445,98 +463,18 @@ fun SettingsScreen(
             // 5. Notifications & Reminders
             item(key = "settings_reminders") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SprintSectionHeader(title = "Notifications & Reminders")
+                    SprintSectionHeader(title = "Reminders")
+                    if (com.example.AppConfig.ENABLE_ENHANCED_REMINDERS) {
+                        EnhancedRemindersCard(
+                            settings = reminderSettings,
+                            onUpdateSettings = onUpdateReminderSettings,
+                            onRequestNotificationPermission = { runWithNotificationPermission {} },
+                            onSendTestNotification = {
+                                runWithNotificationPermission { onSendTestNotification() }
+                            }
+                        )
+                    }
                     SprintSurface(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.NotificationsActive,
-                                        contentDescription = null,
-                                        tint = tokens.accent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Daily check-in reminder",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = tokens.textPrimary
-                                    )
-                                }
-                                Text(
-                                    text = "Local reminder at ${PeriodUtils.formatMinutesOfDay(reminderSettings.dailyReminderHour * 60 + reminderSettings.dailyReminderMinute)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = tokens.textSecondary
-                                )
-                            }
-                            Switch(
-                                checked = reminderSettings.dailyReminderEnabled,
-                                onCheckedChange = { checked ->
-                                    if (checked) {
-                                        runWithNotificationPermission {
-                                            onUpdateDailyReminder(true, reminderSettings.dailyReminderHour, reminderSettings.dailyReminderMinute)
-                                        }
-                                    } else {
-                                        onUpdateDailyReminder(false, reminderSettings.dailyReminderHour, reminderSettings.dailyReminderMinute)
-                                    }
-                                },
-                                modifier = Modifier.testTag("settings_daily_reminder_switch")
-                            )
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = PeriodUtils.formatMinutesOfDay(reminderSettings.dailyReminderHour * 60 + reminderSettings.dailyReminderMinute),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = tokens.accent
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(
-                                    onClick = {
-                                        val nextHour = (reminderSettings.dailyReminderHour + 23) % 24
-                                        onUpdateDailyReminder(reminderSettings.dailyReminderEnabled, nextHour, reminderSettings.dailyReminderMinute)
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) { Text("-1h") }
-                                OutlinedButton(
-                                    onClick = {
-                                        val nextHour = (reminderSettings.dailyReminderHour + 1) % 24
-                                        onUpdateDailyReminder(reminderSettings.dailyReminderEnabled, nextHour, reminderSettings.dailyReminderMinute)
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) { Text("+1h") }
-                                OutlinedButton(
-                                    onClick = {
-                                        val nextMin = (reminderSettings.dailyReminderMinute + 15) % 60
-                                        onUpdateDailyReminder(reminderSettings.dailyReminderEnabled, reminderSettings.dailyReminderHour, nextMin)
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) { Text("+15m") }
-                            }
-                        }
-
-                        Spacer(Modifier.height(12.dp))
-                        SprintDivider()
-                        Spacer(Modifier.height(12.dp))
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

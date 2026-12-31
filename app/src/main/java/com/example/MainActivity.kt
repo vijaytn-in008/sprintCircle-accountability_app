@@ -127,7 +127,8 @@ private enum class HomeTab(val label: String, val icon: ImageVector, val testTag
 private enum class SecondaryScreen {
     SPRINT,
     SCREEN_TIME,
-    PRIVACY_CENTER
+    PRIVACY_CENTER,
+    IDENTITY
 }
 
 class MainActivity : ComponentActivity() {
@@ -188,6 +189,63 @@ private fun SprintCircleAppRoot(
             onCancelled = { msg -> viewModel.showMessage(msg) },
             onError = { msg -> viewModel.showMessage(msg) }
         )
+    }
+
+    // Deep-link from reminder notification intent extras (IDs/tab name only)
+    LaunchedEffect(Unit) {
+        val openTab = (context as? ComponentActivity)?.intent?.getStringExtra(
+            com.example.data.notifications.ReminderEngine.EXTRA_OPEN_TAB
+        )
+        when (openTab) {
+            "PLAN" -> currentTab = HomeTab.PLAN
+            "GOALS" -> currentTab = HomeTab.GOALS
+            "TODAY" -> currentTab = HomeTab.TODAY
+        }
+    }
+
+    // Drain any offline notification "Done" actions & keep AlarmManager window in sync
+    LaunchedEffect(
+        state.userProfile?.uid,
+        state.activeHabits,
+        state.myDays,
+        extState.personalTodos,
+        extState.personalSchedule,
+        extState.personalGoals,
+        state.reminderSettings
+    ) {
+        val uid = state.userProfile?.uid ?: return@LaunchedEffect
+        val todayIso = SprintDateUtils.todayIso()
+        val cache = com.example.data.notifications.ReminderCacheStore(context)
+        val pending = cache.consumePendingDone()
+        pending.forEach { p ->
+            when (p.itemType) {
+                com.example.data.model.ReminderItemType.HABIT -> {
+                    val already = state.myDays[todayIso]?.doneHabitIds?.contains(p.itemId) == true
+                    if (!already) viewModel.toggleHabitDone(p.itemId)
+                }
+                com.example.data.model.ReminderItemType.OVERDUE -> {
+                    extViewModel.togglePersonalTodo(p.itemId, true)
+                }
+                com.example.data.model.ReminderItemType.ITEM -> {
+                    if (p.itemId.startsWith("todo_")) {
+                        extViewModel.togglePersonalTodo(p.itemId.removePrefix("todo_"), true)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        val doneToday = state.myDays[todayIso]?.doneHabitIds?.toSet().orEmpty()
+        val checkedIn = state.myDays[todayIso]?.let {
+            it.dayRating != null || it.win.isNotBlank() || it.doneHabitIds.isNotEmpty()
+        } == true
+        if (com.example.AppConfig.ENABLE_ENHANCED_REMINDERS) {
+            extViewModel.updateTodoAndScheduleReminders(
+                reminderSettings = state.reminderSettings,
+                habits = state.activeHabits,
+                doneHabitIdsToday = doneToday,
+                checkedInToday = checkedIn
+            )
+        }
     }
 
     // Keep ExtendedFeaturesViewModel synchronized with active user, guest flag, vault state, & circles
@@ -449,6 +507,8 @@ private fun SprintCircleAppRoot(
                         },
                         onPickPdf = openPdfPicker,
                         onOpenAiCreator = { showAiCreatorDialog = true },
+                        initialIdentity = extState.identity,
+                        onSaveIdentity = extViewModel::saveIdentity,
                         onFinishOnboarding = viewModel::completeOnboarding
                     )
                     if (state.pdfImporting) {
@@ -651,6 +711,29 @@ private fun SprintCircleAppRoot(
                                                 onUpdateGrant = extViewModel::updateScreenTimeGrant
                                             )
 
+                                            SecondaryScreen.IDENTITY -> com.example.ui.identity.IdentityScreen(
+                                                identity = extState.identity,
+                                                pillarEvidence = extViewModel.computePillarEvidenceThisWeek(
+                                                    habits = state.activeHabits,
+                                                    daysByDate = state.myDays,
+                                                    scheduleEvents = extState.personalSchedule
+                                                ),
+                                                weeklyReviews = extState.personalReviews.filter {
+                                                    it.type() == com.example.data.model.GoalPeriodType.WEEKLY
+                                                },
+                                                thirtyDayStats = com.example.data.repository.IdentityAiDraftHelper.ThirtyDayStats(
+                                                    activeHabitsCount = state.activeHabits.size,
+                                                    completionPercent = state.mySprintStats.overallRatePercent,
+                                                    streakDays = state.mySprintStats.currentStreak,
+                                                    tasksDone = extState.personalTodos.count { it.done },
+                                                    goalsCompleted = extState.personalGoals.count { it.effectiveProgress() >= 100 },
+                                                    patternTags = extState.identity.patternTags
+                                                ),
+                                                isGuest = state.isGuest,
+                                                onSaveIdentity = extViewModel::saveIdentity,
+                                                onBack = { activeSecondary = null }
+                                            )
+
                                             SecondaryScreen.PRIVACY_CENTER -> PrivacyCenterScreen(
                                                 userProfile = profile,
                                                 activeHabits = state.activeHabits,
@@ -804,7 +887,15 @@ private fun SprintCircleAppRoot(
                                                     },
                                                     onReplyInteraction = extViewModel::replyToPartnerInteraction,
                                                     onDismissInteraction = extViewModel::dismissPartnerInteraction,
-                                                    onOpenGoals = { currentTab = HomeTab.GOALS }
+                                                    onOpenGoals = { currentTab = HomeTab.GOALS },
+                                                    showIdentityPromptCard = extState.identityLoaded &&
+                                                        !extState.identity.hasAnyIdentity() &&
+                                                        !extState.identity.todayCardDismissed,
+                                                    onOpenIdentity = { activeSecondary = SecondaryScreen.IDENTITY },
+                                                    onDismissIdentityCard = extViewModel::dismissTodayIdentityCard,
+                                                    identityPillars = extState.identity.pillars,
+                                                    goalsForLinking = extState.personalGoals,
+                                                    onUpdateHabitExtras = viewModel::updateHabitExtras
                                                 )
 
                                                 HomeTab.PLAN -> PlanScreen(
@@ -896,6 +987,14 @@ private fun SprintCircleAppRoot(
                                                         )
                                                     },
                                                     onSavePeriodReview = extViewModel::savePeriodReview,
+                                                    onSavePeriodReviewWithAlignment = { pt, pk, w, m, nf, es, l, align ->
+                                                        extViewModel.savePeriodReview(pt, pk, w, m, nf, es, l, align)
+                                                    },
+                                                    personalHabits = state.activeHabits,
+                                                    desiredIdentityStatement = extState.identity.desiredStatement,
+                                                    identityPillars = extState.identity.pillars,
+                                                    onOpenIdentity = { activeSecondary = SecondaryScreen.IDENTITY },
+                                                    onAddLongTermGoal = extViewModel::addLongTermGoal,
                                                     onUpdateGoalsAndReviewsSharing = { cid, gm, gw, rm, rw ->
                                                         val myMem = state.membersByCircle[cid]?.firstOrNull { it.memberUid() == profile.uid }
                                                         extViewModel.updateExtendedSharing(
@@ -997,6 +1096,10 @@ private fun SprintCircleAppRoot(
                                                     onOpenSprintAnalytics = { openSprintAnalytics(null) },
                                                     onOpenScreenTime = { activeSecondary = SecondaryScreen.SCREEN_TIME },
                                                     onOpenPrivacyCenter = { activeSecondary = SecondaryScreen.PRIVACY_CENTER },
+                                                    onOpenIdentity = { activeSecondary = SecondaryScreen.IDENTITY },
+                                                    identitySummary = extState.identity.desiredStatement,
+                                                    onUpdateReminderSettings = viewModel::updateReminderSettings,
+                                                    onSendTestNotification = viewModel::sendTestNotification,
                                                     onSaveProfile = { name, color -> viewModel.saveProfile(name, color) },
                                                     onSetHabitPrivacy = viewModel::setHabitPrivacy,
                                                     onUpdateCircleSharing = viewModel::updateCircleSharing,

@@ -48,8 +48,10 @@ Powered by **Firebase AI Logic** with automatic fallback on transient errors/tim
 - **Zero-Leak Enforcement:** Screen time is private by default. Circle peers must send a request, and only the data owner can accept, decline, pause, revoke, or switch access level between `TOTAL_ONLY` and `TOTAL_AND_APPS`.
 - Daily totals (`screenTime`) and top apps (`screenTimeApps`) live in separate Firestore subcollections so `TOTAL_ONLY` viewers are blocked by `firestore.rules` from reading app names.
 
-### 6. Local Notifications & Privacy Center
-- **WorkManager Reminders (`SprintCircleNotifications.kt`):** Runs daily check-in reminders and peer-completion notifications locally on-device without Cloud Functions.
+### 6. Local Notifications, Identity & Privacy Center
+- **Personal Identity (`IdentityScreen`):** Private, vault-encrypted current/desired identity statements, up to 5 pattern tags, up to 5 icon-only pillars with weekly evidence, checkpoint timeline (last 20), optional `"AI draft, not a prediction"` reflection, and weekly 1–10 alignment slider.
+- **Long-Term & Short-Term Goals (`GoalsScreen`):** Weekly, Monthly, and Long-term goals (3m / 6m / 1y / custom date) with linked goals, tasks, blocks, habits, and a Goal Detail view.
+- **Enhanced Local Reminders (`ReminderEngine`):** Rolling 7-day `AlarmManager` window + daily `WorkManager` refill, quiet hours (22:00–07:00), offline `Done` / `Snooze` / `Open` actions, ID-only intents, generic lock-screen `"Reminder"`, and boot/timezone/package-replace rescheduling.
 - **Privacy Center (`PrivacyCenterScreen`):** Audit per-habit and per-circle sharing settings, manage active screen-time viewers, and back up or restore your encryption vault.
 
 ---

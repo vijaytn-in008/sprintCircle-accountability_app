@@ -14,6 +14,7 @@ All data isolation, role boundaries, invite limits, **mutual selective sharing**
 | :--- | :--- | :--- | :--- | :--- |
 | `users/{uid}` | **Owner only** (`get`); `list` denied (stores `e2eePublicKey` for ECDH) | Owner only | Owner only | Owner only |
 | `users/{uid}/vault/backup` | **Owner only** (`get`, `list`) — stores optional PBKDF2-HMAC-SHA256 passphrase-wrapped vault backup | Owner only | Owner only | Owner only |
+| `users/{uid}/identity/current` | **Owner only** (`get`, `list`) — AES-256-GCM encrypted (`enc`) current/desired identity statements, pattern tags, pillars & checkpoints | Owner only | Owner only | Owner only |
 | `users/{uid}/sprints/{sid}` (+ `habits/{hid}`, `days/{date}`) | **Owner only** (`get`, `list`) — AES-256-GCM encrypted (`enc`) with personal vault key | Owner only | Owner only (cannot unlock `sharedLocked`) | Owner only |
 | `users/{uid}/todos/{todoId}` | **Owner only** (AES-256-GCM encrypted, private by default) | Owner only | Owner only | Owner only |
 | `users/{uid}/scheduleEvents/{eventId}` | **Owner only** (AES-256-GCM encrypted private source of truth) | Owner only | Owner only | Owner only |
@@ -52,7 +53,7 @@ All data isolation, role boundaries, invite limits, **mutual selective sharing**
 4. **Local-Only Circle Comparisons & Opt-in Leaderboards**:
    - Circle rankings on the Circles Overview are computed strictly client-side across **my own joined circles**, averaging only members whose progress I am already allowed to see (`"based on N of M members"`).
    - Within-circle leaderboards require an explicit per-circle `"Show me on the leaderboard"` opt-in (default `false`) AND mutual progress sharing. No public or cross-user global leaderboard exists.
-5. **Spark-Plan Notifications (WorkManager)**: Because Cloud Functions are not used, daily reminders and peer-completion notifications run locally via Android `WorkManager`, reading only published documents the signed-in user is already permitted to read under `firestore.rules`.
+5. **Spark-Plan Notifications (AlarmManager + WorkManager)**: Daily reminders, rolling 7-day item/habit/goal/weekly-review/overdue alarms, and peer-completion notifications run locally without Cloud Functions. Alarm intents carry **IDs only** (never titles or notes), lock-screen public previews display a generic `"Reminder"`, and offline actions (`Done`, `Snooze`, `Open`) resolve from a private on-device cache.
 
 ---
 

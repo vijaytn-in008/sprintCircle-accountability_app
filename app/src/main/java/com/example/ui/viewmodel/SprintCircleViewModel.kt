@@ -1174,6 +1174,78 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun updateReminderSettings(transform: (ReminderSettings) -> ReminderSettings) {
+        viewModelScope.launch {
+            preferences.updateReminderSettings(transform)
+            val updated = preferences.getReminderSettingsNow()
+            if (updated.masterEnabled && updated.dailyReminderEnabled) {
+                ReminderScheduler.scheduleDailyReminder(getApplication(), updated.dailyReminderHour, updated.dailyReminderMinute)
+            } else {
+                ReminderScheduler.cancelDailyReminder(getApplication())
+            }
+        }
+    }
+
+    fun sendTestNotification() {
+        com.example.data.notifications.ReminderEngine.sendTestNotification(getApplication())
+        showMessage("Test notification sent.")
+    }
+
+    fun updateHabitExtras(
+        habitId: String,
+        linkedGoalId: String,
+        identityPillarId: String,
+        reminders: com.example.data.model.ItemReminderConfig?
+    ) {
+        val state = _uiState.value
+        val uid = state.userProfile?.uid ?: return
+        val sprintId = state.activeSprint?.id ?: return
+        val existing = state.myHabits.firstOrNull { it.id == habitId } ?: return
+        if (state.isGuest) {
+            guestStore.updateHabit(
+                sprintId = sprintId,
+                habitId = habitId,
+                name = existing.name,
+                type = existing.habitType(),
+                identity = existing.identity,
+                target = existing.target,
+                privacy = existing.habitPrivacy(),
+                visibleToUids = existing.visibleToUids,
+                category = existing.category,
+                repeatType = existing.repeatType,
+                repeatDays = existing.repeatDays,
+                linkedGoalId = linkedGoalId,
+                identityPillarId = identityPillarId,
+                reminders = reminders
+            )
+            _uiState.update { it.copy(myHabits = guestStore.getHabits(sprintId)) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                repository.updatePersonalHabit(
+                    uid = uid,
+                    sprintId = sprintId,
+                    habitId = habitId,
+                    name = existing.name,
+                    type = existing.habitType(),
+                    identity = existing.identity,
+                    target = existing.target,
+                    privacy = existing.habitPrivacy(),
+                    visibleToUids = existing.visibleToUids,
+                    category = existing.category,
+                    repeatType = existing.repeatType,
+                    repeatDays = existing.repeatDays,
+                    linkedGoalId = linkedGoalId,
+                    identityPillarId = identityPillarId,
+                    reminders = reminders
+                )
+            } catch (e: Exception) {
+                showMessage(FirestoreErrorHandler.friendlyMessage(e))
+            }
+        }
+    }
+
     // =========================================================================
     // PERSONAL SPRINT, HABIT & DAILY CHECK-IN ACTIONS (AUTO-SAVE)
     // =========================================================================

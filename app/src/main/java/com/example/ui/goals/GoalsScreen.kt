@@ -117,6 +117,29 @@ fun GoalsScreen(
     personalReviews: List<PeriodReview>,
     personalTodos: List<PersonalTodo> = emptyList(),
     personalSchedule: List<ScheduleEvent> = emptyList(),
+    personalHabits: List<com.example.data.model.PersonalHabit> = emptyList(),
+    desiredIdentityStatement: String = "",
+    identityPillars: List<com.example.data.model.IdentityPillar> = emptyList(),
+    onOpenIdentity: () -> Unit = {},
+    onAddLongTermGoal: (
+        title: String,
+        description: String,
+        targetDate: String,
+        category: String,
+        identityPillarId: String,
+        actionStep: String,
+        reminders: com.example.data.model.ItemReminderConfig?
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onSavePeriodReviewWithAlignment: ((
+        periodType: GoalPeriodType,
+        periodKey: String,
+        wins: String,
+        misses: String,
+        nextFocus: String,
+        energyScore: Int?,
+        lesson: String,
+        identityAlignmentScore: Int?
+    ) -> Unit)? = null,
     peerGoalsInActiveCircle: Map<String, List<PublishedGoal>>,
     peerReviewsInActiveCircle: Map<String, List<PublishedReview>>,
     onSelectCircle: (String) -> Unit,
@@ -156,10 +179,13 @@ fun GoalsScreen(
 ) {
     val tokens = LocalSprintTokens.current
     var periodType by rememberSaveable { mutableStateOf(GoalPeriodType.WEEKLY) }
+    var showLongTermSegment by rememberSaveable { mutableStateOf(false) }
     var viewingPeerUid by rememberSaveable(activeCircle?.id) { mutableStateOf<String?>(null) }
     var selectedCategoryFilter by rememberSaveable { mutableStateOf("") }
     var showAddGoalDialog by remember { mutableStateOf(false) }
+    var showAddLongTermDialog by remember { mutableStateOf(false) }
     var editingGoal by remember { mutableStateOf<PersonalGoal?>(null) }
+    var detailGoal by remember { mutableStateOf<PersonalGoal?>(null) }
     var schedulingGoal by remember { mutableStateOf<PersonalGoal?>(null) }
     var showSharingDialog by remember { mutableStateOf(false) }
     val todayIso = remember { SprintDateUtils.todayIso() }
@@ -181,8 +207,15 @@ fun GoalsScreen(
 
     val myFilteredGoals = remember(personalGoals, periodType, currentPeriodKey, selectedCategoryFilter) {
         personalGoals.filter { g ->
-            g.type() == periodType &&
+            g.goalHorizon() != com.example.data.model.GoalHorizon.LONG_TERM &&
+                g.type() == periodType &&
                 g.periodKey == currentPeriodKey &&
+                (selectedCategoryFilter.isBlank() || g.category == selectedCategoryFilter)
+        }
+    }
+    val myLongTermGoals = remember(personalGoals, selectedCategoryFilter) {
+        personalGoals.filter { g ->
+            g.goalHorizon() == com.example.data.model.GoalHorizon.LONG_TERM &&
                 (selectedCategoryFilter.isBlank() || g.category == selectedCategoryFilter)
         }
     }
@@ -201,9 +234,15 @@ fun GoalsScreen(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Header + Weekly/Monthly Segmented Control + Circle/Member Selector
+            // 1. Header + Weekly/Monthly/Long-term Segmented Control + Circle/Member Selector
             item(key = "goals_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (com.example.AppConfig.ENABLE_IDENTITY && desiredIdentityStatement.isNotBlank()) {
+                        BecomingStrip(
+                            desiredStatement = desiredIdentityStatement,
+                            onClick = onOpenIdentity
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -217,7 +256,7 @@ fun GoalsScreen(
                                 color = tokens.textPrimary
                             )
                             Text(
-                                text = PeriodUtils.prettyPeriodLabel(periodType, currentPeriodKey),
+                                text = if (showLongTermSegment) "Long-term horizon" else PeriodUtils.prettyPeriodLabel(periodType, currentPeriodKey),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = tokens.accent
                             )
@@ -230,7 +269,10 @@ fun GoalsScreen(
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .testTag("goals_add_button")
-                                    .clickable { showAddGoalDialog = true }
+                                    .clickable {
+                                        if (showLongTermSegment) showAddLongTermDialog = true
+                                        else showAddGoalDialog = true
+                                    }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -244,11 +286,33 @@ fun GoalsScreen(
                         }
                     }
 
+                    val segOptions = if (com.example.AppConfig.ENABLE_LONG_TERM_GOALS) {
+                        listOf("Weekly", "Monthly", "Long-term")
+                    } else {
+                        listOf("Weekly", "Monthly")
+                    }
+                    val activeSeg = when {
+                        showLongTermSegment && com.example.AppConfig.ENABLE_LONG_TERM_GOALS -> "Long-term"
+                        periodType == GoalPeriodType.MONTHLY -> "Monthly"
+                        else -> "Weekly"
+                    }
                     SprintSegmentedControl(
-                        options = GoalPeriodType.entries,
-                        selected = periodType,
-                        labelFor = { it.label },
-                        onSelect = { periodType = it }
+                        options = segOptions,
+                        selected = activeSeg,
+                        labelFor = { it },
+                        onSelect = { sel ->
+                            when (sel) {
+                                "Long-term" -> showLongTermSegment = true
+                                "Monthly" -> {
+                                    showLongTermSegment = false
+                                    periodType = GoalPeriodType.MONTHLY
+                                }
+                                else -> {
+                                    showLongTermSegment = false
+                                    periodType = GoalPeriodType.WEEKLY
+                                }
+                            }
+                        }
                     )
 
                     if (circles.isNotEmpty()) {
@@ -446,7 +510,34 @@ fun GoalsScreen(
                             includeAllOption = true,
                             allLabel = "All"
                         )
-                        if (myFilteredGoals.isEmpty()) {
+                        if (showLongTermSegment && com.example.AppConfig.ENABLE_LONG_TERM_GOALS) {
+                            if (myLongTermGoals.isEmpty()) {
+                                SprintSurface(modifier = Modifier.fillMaxWidth()) {
+                                    SprintEmptyState(
+                                        icon = Icons.Rounded.Flag,
+                                        title = "No long-term goals yet",
+                                        subtitle = "Set 3-month, 6-month, 1-year, or custom-date outcomes and link weekly/monthly goals, tasks, blocks, and habits.",
+                                        actionLabel = "Add Long-term Goal",
+                                        onAction = { showAddLongTermDialog = true }
+                                    )
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    myLongTermGoals.forEach { goal ->
+                                        LongTermGoalCard(
+                                            goal = goal,
+                                            allGoals = personalGoals,
+                                            linkedTodos = personalTodos.filter { it.linkedGoalId == goal.id },
+                                            linkedEvents = personalSchedule.filter { it.linkedGoalId == goal.id },
+                                            linkedHabits = personalHabits.filter { it.linkedGoalId == goal.id },
+                                            pillars = identityPillars,
+                                            onOpenDetail = { detailGoal = goal },
+                                            onEdit = { editingGoal = goal }
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (myFilteredGoals.isEmpty()) {
                             SprintSurface(modifier = Modifier.fillMaxWidth()) {
                                 SprintEmptyState(
                                     icon = Icons.Rounded.Flag,
@@ -474,7 +565,7 @@ fun GoalsScreen(
                                         onProgressChange = { pct -> onUpdateGoalProgress(goal.id, pct) },
                                         onToggleMilestone = { milestoneId -> onToggleGoalMilestone(goal, milestoneId) },
                                         onScheduleTime = { schedulingGoal = goal },
-                                        onEdit = { editingGoal = goal },
+                                        onEdit = { detailGoal = goal },
                                         onDelete = { onDeleteGoal(goal.id) }
                                     )
                                 }
@@ -484,15 +575,28 @@ fun GoalsScreen(
                 }
 
                 // MY JOURNAL-STYLE END-OF-PERIOD REVIEW (AUTO-SAVES)
-                item(key = "my_period_review_${periodType.name}_$currentPeriodKey") {
-                    EditablePeriodReviewCard(
-                        periodType = periodType,
-                        periodKey = currentPeriodKey,
-                        existing = myCurrentReview,
-                        onAutoSave = { wins, misses, nextFocus, energyScore, lesson ->
-                            onSavePeriodReview(periodType, currentPeriodKey, wins, misses, nextFocus, energyScore, lesson)
+                if (!showLongTermSegment) {
+                    item(key = "my_period_review_${periodType.name}_$currentPeriodKey") {
+                        val trend = remember(personalReviews, periodType) {
+                            personalReviews
+                                .filter { it.type() == periodType && it.identityAlignmentScore != null }
+                                .sortedBy { it.periodKey }
+                                .takeLast(6)
                         }
-                    )
+                        EditablePeriodReviewCard(
+                            periodType = periodType,
+                            periodKey = currentPeriodKey,
+                            existing = myCurrentReview,
+                            alignmentTrend = trend,
+                            onAutoSave = { wins, misses, nextFocus, energyScore, lesson, alignmentScore ->
+                                if (onSavePeriodReviewWithAlignment != null) {
+                                    onSavePeriodReviewWithAlignment(periodType, currentPeriodKey, wins, misses, nextFocus, energyScore, lesson, alignmentScore)
+                                } else {
+                                    onSavePeriodReview(periodType, currentPeriodKey, wins, misses, nextFocus, energyScore, lesson)
+                                }
+                            }
+                        )
+                    }
                 }
             } else if (myMember != null) {
                 val goalsAccess = ExtendedSharingEvaluator.evaluateGoals(myMember, selectedPeer)
@@ -669,6 +773,37 @@ fun GoalsScreen(
         }
     }
 
+    if (showAddLongTermDialog) {
+        AddLongTermGoalDialog(
+            pillars = identityPillars,
+            onDismiss = { showAddLongTermDialog = false },
+            onCreate = { title, desc, targetDate, category, pillarId, actionStep, reminders ->
+                onAddLongTermGoal(title, desc, targetDate, category, pillarId, actionStep, reminders)
+                showAddLongTermDialog = false
+            }
+        )
+    }
+
+    detailGoal?.let { g ->
+        GoalDetailDialog(
+            goal = g,
+            allGoals = personalGoals,
+            todos = personalTodos,
+            events = personalSchedule,
+            habits = personalHabits,
+            pillars = identityPillars,
+            onScheduleBlockForGoal = {
+                detailGoal = null
+                schedulingGoal = it
+            },
+            onEdit = {
+                detailGoal = null
+                editingGoal = g
+            },
+            onDismiss = { detailGoal = null }
+        )
+    }
+
     if (showAddGoalDialog) {
         GoalEditorDialog(
             dialogTitle = "New ${periodType.label} Goal",
@@ -696,10 +831,12 @@ fun GoalsScreen(
 
     editingGoal?.let { targetGoal ->
         GoalEditorDialog(
-            dialogTitle = "Edit ${periodType.label} Goal",
+            dialogTitle = "Edit ${if (targetGoal.goalHorizon() == com.example.data.model.GoalHorizon.LONG_TERM) "Long-term" else periodType.label} Goal",
             confirmLabel = "Save",
             periodType = periodType,
             existingGoal = targetGoal,
+            allGoals = personalGoals,
+            identityPillars = identityPillars,
             onDismiss = { editingGoal = null },
             onSave = { title, description, dueDate, reminderDaysBefore, actionStep, milestones, category ->
                 val recomputedProgress = if (milestones.isNotEmpty()) {
@@ -713,6 +850,7 @@ fun GoalsScreen(
                         category = category,
                         description = description,
                         dueDate = dueDate,
+                        targetDate = if (targetGoal.goalHorizon() == com.example.data.model.GoalHorizon.LONG_TERM) dueDate else targetGoal.targetDate,
                         reminderDaysBefore = reminderDaysBefore,
                         actionStep = actionStep,
                         milestones = milestones,
@@ -720,6 +858,15 @@ fun GoalsScreen(
                     )
                 )
                 editingGoal = null
+            },
+            onSaveExtras = { parentGoalId, identityPillarId, reminders ->
+                onUpdateGoal(
+                    targetGoal.copy(
+                        parentGoalId = parentGoalId,
+                        identityPillarId = identityPillarId,
+                        reminders = reminders
+                    )
+                )
             }
         )
     }
@@ -1107,7 +1254,8 @@ private fun EditablePeriodReviewCard(
     periodType: GoalPeriodType,
     periodKey: String,
     existing: PeriodReview?,
-    onAutoSave: (wins: String, misses: String, nextFocus: String, energyScore: Int?, lesson: String) -> Unit
+    alignmentTrend: List<PeriodReview> = emptyList(),
+    onAutoSave: (wins: String, misses: String, nextFocus: String, energyScore: Int?, lesson: String, identityAlignmentScore: Int?) -> Unit
 ) {
     val tokens = LocalSprintTokens.current
     var wins by remember(periodType, periodKey, existing?.id) { mutableStateOf(existing?.wins.orEmpty()) }
@@ -1115,16 +1263,18 @@ private fun EditablePeriodReviewCard(
     var nextFocus by remember(periodType, periodKey, existing?.id) { mutableStateOf(existing?.nextFocus.orEmpty()) }
     var energyScore by remember(periodType, periodKey, existing?.id) { mutableStateOf(existing?.energyScore) }
     var lesson by remember(periodType, periodKey, existing?.id) { mutableStateOf(existing?.lesson.orEmpty()) }
+    var alignmentScore by remember(periodType, periodKey, existing?.id) { mutableStateOf(existing?.identityAlignmentScore) }
 
-    LaunchedEffect(wins, misses, nextFocus, energyScore, lesson) {
+    LaunchedEffect(wins, misses, nextFocus, energyScore, lesson, alignmentScore) {
         val changed = wins != (existing?.wins.orEmpty()) ||
             misses != (existing?.misses.orEmpty()) ||
             nextFocus != (existing?.nextFocus.orEmpty()) ||
             energyScore != existing?.energyScore ||
-            lesson != (existing?.lesson.orEmpty())
+            lesson != (existing?.lesson.orEmpty()) ||
+            alignmentScore != existing?.identityAlignmentScore
         if (changed) {
             delay(800)
-            onAutoSave(wins, misses, nextFocus, energyScore, lesson)
+            onAutoSave(wins, misses, nextFocus, energyScore, lesson, alignmentScore)
         }
     }
 
@@ -1205,6 +1355,49 @@ private fun EditablePeriodReviewCard(
                 onValueChange = { nextFocus = it.take(600) },
                 modifier = Modifier.testTag("review_next_focus_input")
             )
+            if (com.example.AppConfig.ENABLE_IDENTITY && periodType == GoalPeriodType.WEEKLY) {
+                Spacer(Modifier.height(12.dp))
+                SprintDivider()
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "How close am I to my desired identity?",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.textPrimary
+                    )
+                    Text(
+                        text = alignmentScore?.let { "$it/10" } ?: "—",
+                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                        color = tokens.accent
+                    )
+                }
+                Slider(
+                    value = (alignmentScore ?: 5).toFloat(),
+                    onValueChange = { alignmentScore = it.roundToInt().coerceIn(1, 10) },
+                    valueRange = 1f..10f,
+                    steps = 8,
+                    colors = SliderDefaults.colors(
+                        thumbColor = tokens.accent,
+                        activeTrackColor = tokens.accent,
+                        inactiveTrackColor = tokens.surfaceVariant
+                    )
+                )
+                if (alignmentTrend.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(alignmentTrend, key = { it.periodKey }) { rev ->
+                            SprintStatusBadge(
+                                label = "${rev.periodKey.takeLast(3)}: ${rev.identityAlignmentScore}/10",
+                                tint = tokens.accent,
+                                background = tokens.accentSubtle
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1216,6 +1409,8 @@ private fun GoalEditorDialog(
     periodType: GoalPeriodType,
     existingGoal: PersonalGoal?,
     defaultCategory: String = "",
+    allGoals: List<PersonalGoal> = emptyList(),
+    identityPillars: List<com.example.data.model.IdentityPillar> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -1225,15 +1420,23 @@ private fun GoalEditorDialog(
         actionStep: String,
         milestones: List<GoalMilestone>,
         category: String
-    ) -> Unit
+    ) -> Unit,
+    onSaveExtras: ((parentGoalId: String, identityPillarId: String, reminders: com.example.data.model.ItemReminderConfig?) -> Unit)? = null
 ) {
     val tokens = LocalSprintTokens.current
     var title by remember { mutableStateOf(existingGoal?.title.orEmpty()) }
     var category by remember { mutableStateOf(existingGoal?.category ?: defaultCategory) }
     var description by remember { mutableStateOf(existingGoal?.description.orEmpty()) }
     var actionStep by remember { mutableStateOf(existingGoal?.actionStep.orEmpty()) }
-    var dueDate by remember { mutableStateOf(existingGoal?.dueDate) }
+    var dueDate by remember { mutableStateOf(existingGoal?.effectiveTargetDate()) }
     var reminderDaysBefore by remember { mutableIntStateOf(existingGoal?.reminderDaysBefore ?: 3) }
+    var parentGoalId by remember { mutableStateOf(existingGoal?.parentGoalId.orEmpty()) }
+    var identityPillarId by remember { mutableStateOf(existingGoal?.identityPillarId.orEmpty()) }
+    var reminderCfg by remember {
+        mutableStateOf(
+            existingGoal?.effectiveReminders() ?: com.example.data.model.ItemReminderConfig()
+        )
+    }
     var newMilestoneText by remember { mutableStateOf("") }
     val milestones = remember {
         mutableStateListOf<GoalMilestone>().apply {
@@ -1355,6 +1558,29 @@ private fun GoalEditorDialog(
                         }
                     }
                 }
+                if (existingGoal != null && existingGoal.goalHorizon() != com.example.data.model.GoalHorizon.LONG_TERM) {
+                    com.example.ui.components.GoalLinkChipRow(
+                        goals = allGoals,
+                        selectedGoalId = parentGoalId,
+                        onSelect = { parentGoalId = it },
+                        label = "Parent long-term goal (optional)",
+                        includeLongTermOnly = true,
+                        excludeGoalId = existingGoal.id
+                    )
+                }
+                com.example.ui.components.IdentityPillarChipRow(
+                    pillars = identityPillars,
+                    selectedPillarId = identityPillarId,
+                    onSelect = { identityPillarId = it }
+                )
+                if (com.example.AppConfig.ENABLE_ENHANCED_REMINDERS) {
+                    com.example.ui.components.ReminderConfigEditor(
+                        config = reminderCfg,
+                        onChange = { reminderCfg = it },
+                        defaultHour = 9,
+                        defaultMinute = 0
+                    )
+                }
 
                 Text(
                     text = "Milestones (auto-calculate %)",
@@ -1425,6 +1651,7 @@ private fun GoalEditorDialog(
                     } else {
                         milestones.toList()
                     }
+                    onSaveExtras?.invoke(parentGoalId, identityPillarId, reminderCfg.takeIf { it.enabled })
                     onSave(
                         title.trim(),
                         description.trim(),
