@@ -158,6 +158,7 @@ fun SettingsScreen(
     availableAppUpdate: AppUpdateInfo? = null,
     checkingAppUpdate: Boolean = false,
     onCheckForUpdates: () -> Unit = {},
+    onOpenHelpBot: () -> Unit = {},
     onConnectGoogleAccount: () -> Unit = {},
     onExitGuestMode: (wipeLocalData: Boolean) -> Unit = {},
     onSignOut: () -> Unit,
@@ -214,7 +215,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // 1. Header
@@ -591,6 +592,17 @@ fun SettingsScreen(
                             trailingBadge = if (availableAppUpdate != null) "Update" else "v${BuildConfig.VERSION_NAME}",
                             onClick = onCheckForUpdates,
                             modifier = Modifier.testTag("settings_check_updates_button")
+                        )
+                        SprintDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        HubNavRow(
+                            icon = Icons.Rounded.Info,
+                            iconTint = tokens.accent,
+                            iconBg = tokens.accentSubtle,
+                            title = "Help Assistant (Offline)",
+                            subtitle = "Local step-by-step guide · no API keys or internet needed",
+                            trailingBadge = "Help",
+                            onClick = onOpenHelpBot,
+                            modifier = Modifier.testTag("settings_open_help_bot_button")
                         )
                         SprintDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         Row(

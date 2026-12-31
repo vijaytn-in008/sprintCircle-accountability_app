@@ -173,7 +173,12 @@ fun TodayScreen(
     goalsDueSoon: List<PersonalGoal> = emptyList(),
     onReplyInteraction: (PartnerInteraction, PartnerReplyOption) -> Unit = { _, _ -> },
     onDismissInteraction: (PartnerInteraction) -> Unit = {},
-    onOpenGoals: () -> Unit = {}
+    onOpenGoals: () -> Unit = {},
+    onSaveDailyNote: (String) -> Unit = {},
+    onConvertNoteToHabit: (String) -> Unit = {},
+    onConvertNoteToGoal: (String) -> Unit = {},
+    onConvertNoteToTask: (String) -> Unit = {},
+    onOpenHelpBot: () -> Unit = {}
 ) {
     val tokens = LocalSprintTokens.current
     val todayIso = remember { SprintDateUtils.todayIso() }
@@ -219,6 +224,13 @@ fun TodayScreen(
     var sleepHours by remember(selectedDate, day.sleepHours) { mutableStateOf(day.sleepHours) }
     var blockerText by remember(selectedDate) { mutableStateOf(day.blocker) }
     var tomorrowFocusText by remember(selectedDate) { mutableStateOf(day.tomorrowFocus) }
+    var dailyNoteText by remember(selectedDate) { mutableStateOf(day.dailyNoteText) }
+
+    LaunchedEffect(day.dailyNoteText, selectedDate) {
+        if (day.dailyNoteText != dailyNoteText && dailyNoteText.isBlank()) {
+            dailyNoteText = day.dailyNoteText
+        }
+    }
 
     LaunchedEffect(day.win, selectedDate) {
         if (day.win != winText && winText.isBlank()) {
@@ -1075,6 +1087,18 @@ fun TodayScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "daily_note_card") {
+                com.example.ui.notes.DailyNoteCard(
+                    noteText = dailyNoteText,
+                    enabled = !isFutureDate,
+                    onNoteChange = { dailyNoteText = it },
+                    onSaveNow = { onSaveDailyNote(dailyNoteText) },
+                    onConvertToHabit = onConvertNoteToHabit,
+                    onConvertToGoal = onConvertNoteToGoal,
+                    onConvertToTask = onConvertNoteToTask
+                )
             }
 
             item(key = "daily_reflection_journal") {

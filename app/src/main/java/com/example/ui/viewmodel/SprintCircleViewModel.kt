@@ -1694,6 +1694,26 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun saveDayNote(noteText: String, date: String = _uiState.value.selectedDate) {
+        val state = _uiState.value
+        val uid = state.userProfile?.uid ?: return
+        val sprintId = state.activeSprint?.id ?: return
+        val currentDay = state.myDays[date] ?: PersonalDay(id = date, date = date)
+        val updated = currentDay.copy(date = date, dailyNoteText = noteText.take(4000))
+        _uiState.update { it.copy(myDays = it.myDays + (date to updated)) }
+        if (state.isGuest) {
+            guestStore.saveDay(sprintId, updated)
+            return
+        }
+        viewModelScope.launch {
+            runCatching { repository.savePersonalDay(uid, sprintId, updated) }
+                .onFailure { e ->
+                    _uiState.update { it.copy(myDays = it.myDays + (date to currentDay)) }
+                    showMessage("Could not save note: ${FirestoreErrorHandler.friendlyMessage(e)}")
+                }
+        }
+    }
+
     // =========================================================================
     // MULTI-CIRCLE ACTIONS, ROLES, INVITES & MUTUAL SHARING
     // =========================================================================

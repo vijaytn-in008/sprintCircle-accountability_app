@@ -95,6 +95,7 @@ fun OnboardingScreen(
     onOpenAiCreator: () -> Unit = {},
     onSaveIdentity: (com.example.data.model.PersonalIdentity) -> Unit = {},
     initialIdentity: com.example.data.model.PersonalIdentity = com.example.data.model.PersonalIdentity(),
+    onOpenFindPeople: () -> Unit = {},
     onFinishOnboarding: () -> Unit
 ) {
     val tokens = LocalSprintTokens.current
@@ -261,6 +262,7 @@ fun OnboardingScreen(
                             onJoin = {
                                 onJoinCircle(inviteCode) { step = if (includeIdentity) 4 else 2 }
                             },
+                            onOpenFindPeople = onOpenFindPeople,
                             onSkip = { step = if (includeIdentity) 4 else 2 }
                         )
 
@@ -448,6 +450,7 @@ private fun StepTwoCircle(
     onInviteCodeChange: (String) -> Unit,
     onCreate: () -> Unit,
     onJoin: () -> Unit,
+    onOpenFindPeople: () -> Unit = {},
     onSkip: () -> Unit
 ) {
     val tokens = LocalSprintTokens.current
@@ -661,6 +664,29 @@ private fun StepTwoCircle(
                         .fillMaxWidth()
                         .testTag("onboarding_join_circle_submit")
                 )
+            }
+        }
+
+        if (com.example.AppConfig.ENABLE_DIRECT_INVITES) {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Find people by @handle",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = tokens.textPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Know a friend already using SprintCircle? Search their @handle or browse public accounts anytime.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textSecondary
+                )
+                Spacer(Modifier.height(10.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onOpenFindPeople,
+                    modifier = Modifier.fillMaxWidth().testTag("onboarding_find_people_button")
+                ) {
+                    Text("Find people")
+                }
             }
         }
 

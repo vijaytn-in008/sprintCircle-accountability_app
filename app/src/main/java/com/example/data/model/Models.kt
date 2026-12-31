@@ -152,6 +152,7 @@ data class PersonalDay(
     val sleepHours: Double? = null,
     val blocker: String = "",
     val tomorrowFocus: String = "",
+    val dailyNoteText: String = "",
     val enc: String? = null,
     val updatedAt: Timestamp? = null
 )

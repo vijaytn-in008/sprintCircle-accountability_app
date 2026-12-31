@@ -186,6 +186,7 @@ private fun SprintCircleAppRoot(
     var showFindPeopleDialog by rememberSaveable { mutableStateOf(false) }
     var showDiscoverDialog by rememberSaveable { mutableStateOf(false) }
     var showChatInboxDialog by rememberSaveable { mutableStateOf(false) }
+    var showHelpBotDialog by rememberSaveable { mutableStateOf(false) }
     var discoverySettingsCircle by remember { mutableStateOf<com.example.data.model.Circle?>(null) }
 
     LaunchedEffect(state.userProfile?.uid, state.isGuest) {
@@ -507,8 +508,33 @@ private fun SprintCircleAppRoot(
                         onOpenAiCreator = { showAiCreatorDialog = true },
                         initialIdentity = extState.identity,
                         onSaveIdentity = extViewModel::saveIdentity,
+                        onOpenFindPeople = { showFindPeopleDialog = true },
                         onFinishOnboarding = viewModel::completeOnboarding
                     )
+                    if (showFindPeopleDialog) {
+                        com.example.ui.visibility.FindPeopleDialog(
+                            circleName = state.activeCircle?.name,
+                            myHandle = profile.handle,
+                            exactResult = phase2State.exactLookupResult,
+                            exactPublicProfile = phase2State.exactLookupPublicProfile,
+                            searchResults = phase2State.searchResults,
+                            blockedUids = phase2State.blockedUids,
+                            onSearch = phase2ViewModel::findPeople,
+                            onInvitePerson = { rec ->
+                                val c = state.activeCircle ?: return@FindPeopleDialog
+                                val code = state.activeCircleInvites.firstOrNull { it.isActive() }?.code.orEmpty()
+                                phase2ViewModel.sendDirectInvite(c.id, c.name, profile.uid, profile.displayName, rec.uid, code)
+                            },
+                            onToggleBlock = { targetUid, alreadyBlocked ->
+                                if (alreadyBlocked) phase2ViewModel.unblockUser(profile.uid, targetUid)
+                                else phase2ViewModel.blockUser(profile.uid, targetUid)
+                            },
+                            onReportPerson = { targetUid, reason ->
+                                phase2ViewModel.submitReport(profile.uid, "PERSON", targetUid, reason)
+                            },
+                            onDismiss = { showFindPeopleDialog = false }
+                        )
+                    }
                     if (state.pdfImporting) {
                         AiParsingOverlay(label = state.aiParsingLabel)
                     }
@@ -962,7 +988,34 @@ private fun SprintCircleAppRoot(
                                                     onDismissIdentityCard = extViewModel::dismissTodayIdentityCard,
                                                     identityPillars = extState.identity.pillars,
                                                     goalsForLinking = extState.personalGoals,
-                                                    onUpdateHabitExtras = viewModel::updateHabitExtras
+                                                    onUpdateHabitExtras = viewModel::updateHabitExtras,
+                                                    onSaveDailyNote = viewModel::saveDayNote,
+                                                    onConvertNoteToHabit = { title ->
+                                                        viewModel.addHabit(
+                                                            name = title,
+                                                            type = com.example.data.model.HabitType.TO_PURSUE,
+                                                            identity = "",
+                                                            target = "",
+                                                            privacy = com.example.data.model.HabitPrivacy.PRIVATE
+                                                        )
+                                                        viewModel.showMessage("Added habit: $title")
+                                                    },
+                                                    onConvertNoteToGoal = { title ->
+                                                        extViewModel.addGoal(
+                                                            title = title,
+                                                            periodType = com.example.data.model.GoalPeriodType.WEEKLY,
+                                                            periodKey = com.example.data.model.PeriodUtils.currentWeekKey()
+                                                        )
+                                                        viewModel.showMessage("Added weekly goal: $title")
+                                                    },
+                                                    onConvertNoteToTask = { title ->
+                                                        extViewModel.addPersonalTodo(
+                                                            title = title,
+                                                            dueDate = state.selectedDate
+                                                        )
+                                                        viewModel.showMessage("Added task: $title")
+                                                    },
+                                                    onOpenHelpBot = { showHelpBotDialog = true }
                                                 )
 
                                                 HomeTab.PLAN -> PlanScreen(
@@ -1218,6 +1271,7 @@ private fun SprintCircleAppRoot(
                                                     availableAppUpdate = state.availableAppUpdate,
                                                     checkingAppUpdate = state.checkingAppUpdate,
                                                     onCheckForUpdates = { viewModel.checkForAppUpdate(manual = true) },
+                                                    onOpenHelpBot = { showHelpBotDialog = true },
                                                     onConnectGoogleAccount = connectGoogleFromGuest,
                                                     onExitGuestMode = viewModel::exitGuestMode,
                                                     onSignOut = { viewModel.signOut(context) },
@@ -1232,6 +1286,12 @@ private fun SprintCircleAppRoot(
                                     // Floating busy overlay when AI is reading a file or prompt
                                     if (state.pdfImporting) {
                                         AiParsingOverlay(label = state.aiParsingLabel)
+                                    }
+
+                                    if (showHelpBotDialog) {
+                                        com.example.ui.help.LocalHelpBotDialog(
+                                            onDismiss = { showHelpBotDialog = false }
+                                        )
                                     }
 
                                     if (showChatInboxDialog) {
