@@ -217,7 +217,8 @@ class ExampleUnitTest {
         assertTrue(com.example.data.model.AccountabilityPresets.MOOD_TAGS.isNotEmpty())
         assertTrue(com.example.data.model.AccountabilityPresets.BLOCKER_TAGS.isNotEmpty())
         assertTrue(com.example.data.model.AccountabilityPresets.CATEGORIES.isNotEmpty())
-        assertEquals(13, com.example.data.model.AppCategory.entries.size)
+        assertEquals(14, com.example.data.model.AppCategory.entries.size)
+        assertTrue(com.example.data.model.HabitCatalog.ALL.any { it.category == com.example.data.model.AppCategory.HEALTH })
         assertTrue(com.example.data.model.HabitCatalog.ALL.isNotEmpty())
         assertTrue(com.example.data.model.HabitCatalog.byType(HabitType.TO_QUIT).isNotEmpty())
     }

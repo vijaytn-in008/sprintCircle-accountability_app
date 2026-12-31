@@ -87,6 +87,7 @@ object RepeatScheduleHelper {
 
 enum class AppCategory(val code: String, val label: String) {
     WORKOUT("WORKOUT", "Workout"),
+    HEALTH("HEALTH", "Health"),
     STUDIES("STUDIES", "Studies"),
     WORK("WORK", "Work"),
     PEOPLE("PEOPLE", "People"),
@@ -105,7 +106,8 @@ enum class AppCategory(val code: String, val label: String) {
             if (raw.isNullOrBlank()) return null
             val norm = raw.trim().uppercase()
             return when (norm) {
-                "WORKOUT", "HEALTH", "FITNESS" -> WORKOUT
+                "WORKOUT", "FITNESS" -> WORKOUT
+                "HEALTH", "WELLNESS", "MEDICAL" -> HEALTH
                 "STUDIES", "STUDY", "LEARNING" -> STUDIES
                 "WORK" -> WORK
                 "PEOPLE", "SOCIAL" -> PEOPLE
@@ -149,6 +151,14 @@ object HabitCatalog {
         HabitTemplate("w_stretch", "Stretch", AppCategory.WORKOUT, defaultTarget = "10 min", identity = "Mobile"),
         HabitTemplate("w_water", "Drink water", AppCategory.WORKOUT, defaultTarget = "8 glasses", identity = "Healthy"),
         HabitTemplate("w_sleep", "Sleep on time", AppCategory.WORKOUT, defaultTarget = "7+ hrs", identity = "Rested"),
+
+        // Health
+        HabitTemplate("hl_water", "Drink enough water", AppCategory.HEALTH, defaultTarget = "2.5 L", identity = "Hydrated"),
+        HabitTemplate("hl_vitamins", "Take vitamins / meds", AppCategory.HEALTH, identity = "Consistent"),
+        HabitTemplate("hl_sunlight", "Morning sunlight", AppCategory.HEALTH, defaultTarget = "10 min", identity = "Energized"),
+        HabitTemplate("hl_breathe", "Breathing exercise", AppCategory.HEALTH, defaultTarget = "5 min", identity = "Calm"),
+        HabitTemplate("hl_posture", "Posture check", AppCategory.HEALTH, identity = "Strong"),
+        HabitTemplate("hl_floss", "Floss & oral care", AppCategory.HEALTH, identity = "Healthy"),
 
         // Studies
         HabitTemplate("s_study", "Study session", AppCategory.STUDIES, defaultTarget = "45 min", identity = "Learner", repeatType = RepeatType.WEEKDAYS),

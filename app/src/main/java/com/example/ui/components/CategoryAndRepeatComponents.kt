@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
@@ -53,6 +54,7 @@ import com.example.ui.theme.LocalSprintTokens
 
 fun appCategoryIcon(raw: String?): ImageVector = when (AppCategory.fromRaw(raw)) {
     AppCategory.WORKOUT -> Icons.Rounded.FitnessCenter
+    AppCategory.HEALTH -> Icons.Rounded.Favorite
     AppCategory.STUDIES -> Icons.Rounded.School
     AppCategory.WORK -> Icons.Rounded.Work
     AppCategory.PEOPLE -> Icons.Rounded.Groups
@@ -70,6 +72,7 @@ fun appCategoryIcon(raw: String?): ImageVector = when (AppCategory.fromRaw(raw))
 
 fun appCategoryTint(raw: String?): Color = when (AppCategory.fromRaw(raw)) {
     AppCategory.WORKOUT -> Color(0xFF22C58B)
+    AppCategory.HEALTH -> Color(0xFFFB7185)
     AppCategory.STUDIES -> Color(0xFF60A5FA)
     AppCategory.WORK -> Color(0xFFF59E0B)
     AppCategory.PEOPLE -> Color(0xFFFB923C)
