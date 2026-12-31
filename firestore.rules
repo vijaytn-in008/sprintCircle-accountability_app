@@ -276,9 +276,9 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
         data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 9 &&
         (!('currentStatement' in data) || (data.currentStatement is string && data.currentStatement.size() <= 280)) &&
-        (!('patternTags' in data) || (data.patternTags is list && data.patternTags.size() <= 5)) &&
+        (!('patternTags' in data) || (data.patternTags is list && data.patternTags.size() <= 25)) &&
         (!('desiredStatement' in data) || (data.desiredStatement is string && data.desiredStatement.size() <= 280)) &&
-        (!('pillars' in data) || (data.pillars is list && data.pillars.size() <= 5)) &&
+        (!('pillars' in data) || (data.pillars is list && data.pillars.size() <= 25)) &&
         (!('alignmentTrend' in data) || (data.alignmentTrend is list && data.alignmentTrend.size() <= 12)) &&
         (!('pillarEvidenceSummary' in data) || (data.pillarEvidenceSummary is string && data.pillarEvidenceSummary.size() <= 300)) &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;

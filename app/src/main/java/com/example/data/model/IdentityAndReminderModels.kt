@@ -55,8 +55,8 @@ data class PersonalIdentity(
             pillars.isNotEmpty()
 
     companion object {
-        const val MAX_PATTERN_TAGS = 5
-        const val MAX_PILLARS = 5
+        const val MAX_PATTERN_TAGS = 25
+        const val MAX_PILLARS = 25
         const val MAX_CHECKPOINTS = 20
 
         /**
