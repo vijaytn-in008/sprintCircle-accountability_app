@@ -59,4 +59,13 @@ object AppConfig {
     const val ENABLE_IDENTITY_AI_DRAFT = true
     const val ENABLE_LONG_TERM_GOALS = true
     const val ENABLE_ENHANCED_REMINDERS = true
+
+    // =========================================================================
+    // PHASE 2 FEATURE FLAGS (switch off in one line if needed)
+    // =========================================================================
+    const val ENABLE_IDENTITY_SHARING = true
+    const val ENABLE_PUBLIC_ACCOUNTS = true
+    const val ENABLE_DIRECT_INVITES = true
+    const val ENABLE_CIRCLE_DISCOVERY = true
+    const val DISCOVERY_PAGE_SIZE = 20L
 }

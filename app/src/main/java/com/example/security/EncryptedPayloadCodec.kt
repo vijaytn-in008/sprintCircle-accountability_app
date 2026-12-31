@@ -984,4 +984,76 @@ object EncryptedPayloadCodec {
             )
         }.getOrDefault(identity)
     }
+
+    fun encryptPublishedIdentity(
+        circleId: String,
+        circleKey: ByteArray,
+        item: com.example.data.model.PublishedIdentity
+    ): String {
+        val pArr = JSONArray()
+        item.pillars.take(PersonalIdentity.MAX_PILLARS).forEach { p ->
+            pArr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("label", p.label)
+                    .put("iconName", p.iconName)
+                    .put("why", p.why)
+            )
+        }
+        val evObj = JSONObject()
+        item.pillarEvidenceCount.forEach { (k, v) -> evObj.put(k, v) }
+        val json = JSONObject()
+            .put("currentStatement", item.currentStatement)
+            .put("patternTags", JSONArray(item.patternTags))
+            .put("desiredStatement", item.desiredStatement)
+            .put("pillars", pArr)
+            .put("alignmentTrend", JSONArray(item.alignmentTrend))
+            .put("pillarEvidenceCount", evObj)
+            .put("visibleToUids", JSONArray(item.visibleToUids))
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "pub_identity"))
+    }
+
+    fun decryptPublishedIdentity(
+        circleId: String,
+        circleKey: ByteArray?,
+        item: com.example.data.model.PublishedIdentity
+    ): com.example.data.model.PublishedIdentity {
+        val raw = item.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || circleKey == null) return item
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw!!, aadCircle(circleId, "pub_identity")))
+            val pArr = json.optJSONArray("pillars")
+            val pillars = if (pArr != null) {
+                (0 until pArr.length()).mapNotNull { i ->
+                    val o = pArr.optJSONObject(i) ?: return@mapNotNull null
+                    IdentityPillar(
+                        id = o.optString("id", ""),
+                        label = o.optString("label", ""),
+                        iconName = o.optString("iconName", "WORKOUT"),
+                        why = o.optString("why", "")
+                    )
+                }
+            } else emptyList()
+            val tArr = json.optJSONArray("alignmentTrend")
+            val trend = if (tArr != null) (0 until tArr.length()).map { tArr.optInt(it) } else emptyList()
+            val evObj = json.optJSONObject("pillarEvidenceCount")
+            val evMap = mutableMapOf<String, Int>()
+            if (evObj != null) {
+                val keys = evObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    evMap[k] = evObj.optInt(k, 0)
+                }
+            }
+            item.copy(
+                currentStatement = json.optString("currentStatement", ""),
+                patternTags = json.optJSONArray("patternTags")?.toStringList().orEmpty(),
+                desiredStatement = json.optString("desiredStatement", ""),
+                pillars = pillars,
+                alignmentTrend = trend,
+                pillarEvidenceCount = evMap,
+                visibleToUids = json.optJSONArray("visibleToUids")?.toStringList().orEmpty()
+            )
+        }.getOrDefault(item)
+    }
 }

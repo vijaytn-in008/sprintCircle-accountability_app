@@ -90,6 +90,8 @@ data class UserProfile(
     val avatarColor: String = "#FF2E88",
     val onboardingCompleted: Boolean = false,
     val e2eePublicKey: String? = null,
+    val accountVisibility: String = AccountVisibility.PRIVATE.name,
+    val handle: String = "",
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 )
