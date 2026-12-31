@@ -53,6 +53,7 @@ All data isolation, role boundaries, invite limits, **mutual selective sharing**
    - Circle rankings on the Circles Overview are computed strictly client-side across **my own joined circles**, averaging only members whose progress I am already allowed to see (`"based on N of M members"`).
    - Within-circle leaderboards require an explicit per-circle `"Show me on the leaderboard"` opt-in (default `false`) AND mutual progress sharing. No public or cross-user global leaderboard exists.
 5. **Spark-Plan Notifications (WorkManager)**: Because Cloud Functions are not used, daily reminders and peer-completion notifications run locally via Android `WorkManager`, reading only published documents the signed-in user is already permitted to read under `firestore.rules`.
+6. **Bounded Listeners & Feature Flags (`AppConfig.kt`)**: All collection snapshot listeners apply explicit `.limit(...)` caps (`QUERY_LIMIT_*`, `MAX_CIRCLE_MEMBERS`) without requiring new composite indexes to protect Spark-plan read quotas. Optional features (`ENABLE_PARTNER_INTERACTIONS`, `ENABLE_VIEW_ONLY_TASK_SHARING`, `ENABLE_HABIT_TEMPLATES`, `ENABLE_DAY_CHEERS`, `ENABLE_SCREEN_TIME_SHARING`) can be switched off in one line. No new user data or Firestore rules were added in Phase 1.
 
 ---
 

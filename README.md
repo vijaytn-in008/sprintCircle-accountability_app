@@ -93,7 +93,7 @@ SprintCircle combines **client-side cryptography** with **Firestore Security Rul
 │       │   ├── AndroidManifest.xml       # Permissions (INTERNET, POST_NOTIFICATIONS, RECORD_AUDIO, PACKAGE_USAGE_STATS)
 │       │   ├── java/com/example/
 │       │   │   ├── MainActivity.kt       # App Check init, adaptive navigation, screen routing
-│       │   │   ├── AppConfig.kt          # Streak threshold, circle caps, invite code rules
+│       │   │   ├── AppConfig.kt          # Streak threshold, circle caps, invite rules, feature flags & listener limits
 │       │   │   ├── data/
 │       │   │   │   ├── ai/               # PdfTrackerImportService (multimodal AI + document extractors)
 │       │   │   │   ├── local/            # LocalGuestStore, PreferencesRepository

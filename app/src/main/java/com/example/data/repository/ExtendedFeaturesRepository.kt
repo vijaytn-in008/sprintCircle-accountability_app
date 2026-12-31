@@ -66,6 +66,7 @@ class ExtendedFeaturesRepository(context: Context) {
     fun observePersonalTodos(uid: String): Flow<List<PersonalTodo>> = callbackFlow {
         val reg = db.collection("users").document(uid).collection("todos")
             .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(com.example.AppConfig.QUERY_LIMIT_TODOS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     Log.w(TAG, "observePersonalTodos error: ${err.message}")
@@ -251,8 +252,14 @@ class ExtendedFeaturesRepository(context: Context) {
     }
 
     fun observePeerPublishedTodos(circleId: String, peerUid: String): Flow<List<PublishedTodo>> = callbackFlow {
+        if (!com.example.AppConfig.ENABLE_VIEW_ONLY_TASK_SHARING) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(peerUid).collection("todos")
+            .limit(com.example.AppConfig.QUERY_LIMIT_TODOS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
@@ -281,6 +288,7 @@ class ExtendedFeaturesRepository(context: Context) {
     fun observeCircleTodos(circleId: String): Flow<List<CircleTodo>> = callbackFlow {
         val reg = db.collection("circles").document(circleId).collection("todos")
             .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(com.example.AppConfig.QUERY_LIMIT_CIRCLE_TODOS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     Log.w(TAG, "observeCircleTodos error: ${err.message}")
@@ -413,6 +421,7 @@ class ExtendedFeaturesRepository(context: Context) {
 
     fun observePersonalScheduleEvents(uid: String): Flow<List<ScheduleEvent>> = callbackFlow {
         val reg = db.collection("users").document(uid).collection("scheduleEvents")
+            .limit(com.example.AppConfig.QUERY_LIMIT_SCHEDULE_EVENTS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     Log.w(TAG, "observePersonalScheduleEvents error: ${err.message}")
@@ -595,6 +604,7 @@ class ExtendedFeaturesRepository(context: Context) {
     fun observePeerPublishedSchedule(circleId: String, peerUid: String): Flow<List<PublishedScheduleEvent>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(peerUid).collection("schedule")
+            .limit(com.example.AppConfig.QUERY_LIMIT_SCHEDULE_EVENTS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
@@ -619,6 +629,7 @@ class ExtendedFeaturesRepository(context: Context) {
     fun observePersonalGoals(uid: String): Flow<List<PersonalGoal>> = callbackFlow {
         val reg = db.collection("users").document(uid).collection("goals")
             .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(com.example.AppConfig.QUERY_LIMIT_GOALS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     Log.w(TAG, "observePersonalGoals error: ${err.message}")
@@ -739,6 +750,7 @@ class ExtendedFeaturesRepository(context: Context) {
 
     fun observePersonalReviews(uid: String): Flow<List<PeriodReview>> = callbackFlow {
         val reg = db.collection("users").document(uid).collection("reviews")
+            .limit(com.example.AppConfig.QUERY_LIMIT_REVIEWS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     Log.w(TAG, "observePersonalReviews error: ${err.message}")
@@ -909,6 +921,7 @@ class ExtendedFeaturesRepository(context: Context) {
     fun observePeerPublishedGoals(circleId: String, peerUid: String): Flow<List<PublishedGoal>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(peerUid).collection("goals")
+            .limit(com.example.AppConfig.QUERY_LIMIT_GOALS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
@@ -927,6 +940,7 @@ class ExtendedFeaturesRepository(context: Context) {
     fun observePeerPublishedReviews(circleId: String, peerUid: String): Flow<List<PublishedReview>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(peerUid).collection("reviews")
+            .limit(com.example.AppConfig.QUERY_LIMIT_REVIEWS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
@@ -1006,6 +1020,7 @@ class ExtendedFeaturesRepository(context: Context) {
 
     fun observePersonalScreenTime(uid: String): Flow<Map<String, PersonalScreenTime>> = callbackFlow {
         val reg = db.collection("users").document(uid).collection("screenTime")
+            .limit(com.example.AppConfig.QUERY_LIMIT_SCREEN_TIME_DAYS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     Log.w(TAG, "observePersonalScreenTime error: ${err.message}")
@@ -1054,6 +1069,7 @@ class ExtendedFeaturesRepository(context: Context) {
     fun observeScreenTimeGrantsAsOwner(circleId: String, myUid: String): Flow<List<ScreenTimeGrant>> = callbackFlow {
         val reg = db.collection("circles").document(circleId).collection("screenTimeGrants")
             .whereEqualTo("ownerUid", myUid)
+            .limit(com.example.AppConfig.QUERY_LIMIT_GRANTS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
@@ -1070,6 +1086,7 @@ class ExtendedFeaturesRepository(context: Context) {
     fun observeScreenTimeGrantsAsViewer(circleId: String, myUid: String): Flow<List<ScreenTimeGrant>> = callbackFlow {
         val reg = db.collection("circles").document(circleId).collection("screenTimeGrants")
             .whereEqualTo("viewerUid", myUid)
+            .limit(com.example.AppConfig.QUERY_LIMIT_GRANTS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
@@ -1276,6 +1293,11 @@ class ExtendedFeaturesRepository(context: Context) {
     }
 
     fun observePeerScreenTimeTotal(circleId: String, peerUid: String, date: String): Flow<PublishedScreenTimeTotal?> = callbackFlow {
+        if (!com.example.AppConfig.ENABLE_SCREEN_TIME_SHARING) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(peerUid)
             .collection("screenTime").document(date)
@@ -1294,6 +1316,11 @@ class ExtendedFeaturesRepository(context: Context) {
     }
 
     fun observePeerScreenTimeApps(circleId: String, peerUid: String, date: String): Flow<PublishedScreenTimeApps?> = callbackFlow {
+        if (!com.example.AppConfig.ENABLE_SCREEN_TIME_SHARING) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(peerUid)
             .collection("screenTimeApps").document(date)
@@ -1316,10 +1343,16 @@ class ExtendedFeaturesRepository(context: Context) {
     // =========================================================================
 
     fun observeDayCheers(circleId: String, ownerUid: String, date: String): Flow<List<DayCheer>> = callbackFlow {
+        if (!com.example.AppConfig.ENABLE_DAY_CHEERS) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(ownerUid)
             .collection("days").document(date)
             .collection("cheers")
+            .limit(com.example.AppConfig.QUERY_LIMIT_CHEERS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
@@ -1390,9 +1423,15 @@ class ExtendedFeaturesRepository(context: Context) {
     // =========================================================================
 
     fun observeIncomingInteractions(circleId: String, myUid: String): Flow<List<PartnerInteraction>> = callbackFlow {
+        if (!com.example.AppConfig.ENABLE_PARTNER_INTERACTIONS) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
         val reg = db.collection("circles").document(circleId)
             .collection("interactions")
             .whereEqualTo("recipientUid", myUid)
+            .limit(com.example.AppConfig.QUERY_LIMIT_INTERACTIONS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())
@@ -1410,9 +1449,15 @@ class ExtendedFeaturesRepository(context: Context) {
     }
 
     fun observeSentInteractions(circleId: String, myUid: String): Flow<List<PartnerInteraction>> = callbackFlow {
+        if (!com.example.AppConfig.ENABLE_PARTNER_INTERACTIONS) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
         val reg = db.collection("circles").document(circleId)
             .collection("interactions")
             .whereEqualTo("senderUid", myUid)
+            .limit(com.example.AppConfig.QUERY_LIMIT_INTERACTIONS)
             .addSnapshotListener { snap, err ->
                 if (err != null) {
                     trySend(emptyList())

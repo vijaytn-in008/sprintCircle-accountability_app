@@ -756,16 +756,18 @@ fun TodayScreen(
                                 modifier = Modifier.testTag("quick_add_quit_chip")
                             )
                         }
-                        item(key = "chip_templates") {
-                            FilterChip(
-                                selected = false,
-                                onClick = { showTemplatePicker = true },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.GridView, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = { Text("Templates", maxLines = 1, softWrap = false) },
-                                modifier = Modifier.testTag("quick_add_templates_button")
-                            )
+                        if (com.example.AppConfig.ENABLE_HABIT_TEMPLATES) {
+                            item(key = "chip_templates") {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { showTemplatePicker = true },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.GridView, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text("Templates", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("quick_add_templates_button")
+                                )
+                            }
                         }
                         item(key = "chip_details") {
                             FilterChip(

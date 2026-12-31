@@ -235,4 +235,37 @@ class ExampleUnitTest {
         assertFalse(com.example.data.model.RepeatScheduleHelper.matchesDate("SPECIFIC_DAYS", listOf(1, 3, 5), "2026-12-22"))
         assertEquals("Mon, Wed, Fri", com.example.data.model.RepeatScheduleHelper.shortLabel("SPECIFIC_DAYS", listOf(5, 1, 3)))
     }
+
+    @Test
+    fun appConfig_featureFlagsAndListenerLimits_stayBounded() {
+        assertTrue(AppConfig.ENABLE_PARTNER_INTERACTIONS)
+        assertTrue(AppConfig.ENABLE_VIEW_ONLY_TASK_SHARING)
+        assertTrue(AppConfig.ENABLE_HABIT_TEMPLATES)
+        assertTrue(AppConfig.ENABLE_DAY_CHEERS)
+        assertTrue(AppConfig.ENABLE_SCREEN_TIME_SHARING)
+
+        val limits = listOf(
+            AppConfig.QUERY_LIMIT_SPRINTS,
+            AppConfig.QUERY_LIMIT_HABITS,
+            AppConfig.QUERY_LIMIT_DAYS,
+            AppConfig.QUERY_LIMIT_TODOS,
+            AppConfig.QUERY_LIMIT_CIRCLE_TODOS,
+            AppConfig.QUERY_LIMIT_SCHEDULE_EVENTS,
+            AppConfig.QUERY_LIMIT_GOALS,
+            AppConfig.QUERY_LIMIT_REVIEWS,
+            AppConfig.QUERY_LIMIT_SCREEN_TIME_DAYS,
+            AppConfig.QUERY_LIMIT_INTERACTIONS,
+            AppConfig.QUERY_LIMIT_GRANTS,
+            AppConfig.QUERY_LIMIT_CHEERS,
+            AppConfig.QUERY_LIMIT_INVITES,
+            AppConfig.QUERY_LIMIT_JOIN_REQUESTS,
+            AppConfig.QUERY_LIMIT_MY_CIRCLES
+        )
+        limits.forEach { limit ->
+            assertTrue("Expected positive bounded limit, got $limit", limit in 1L..500L)
+        }
+        assertTrue(AppConfig.QUERY_LIMIT_HABITS <= 100L)
+        assertTrue(AppConfig.QUERY_LIMIT_CHEERS >= AppConfig.MAX_CIRCLE_MEMBERS.toLong())
+        assertTrue(AppConfig.QUERY_LIMIT_MY_CIRCLES >= AppConfig.MAX_JOINED_CIRCLES.toLong())
+    }
 }

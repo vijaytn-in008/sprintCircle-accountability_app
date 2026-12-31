@@ -415,6 +415,7 @@ class SprintCircleRepository(context: Context) {
     fun observePersonalSprints(uid: String): Flow<List<PersonalSprint>> = callbackFlow {
         val reg = db.collection("users").document(uid)
             .collection("sprints")
+            .limit(AppConfig.QUERY_LIMIT_SPRINTS)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     Log.w(TAG, "observePersonalSprints error: ${error.message}")
@@ -627,6 +628,7 @@ class SprintCircleRepository(context: Context) {
         val reg = db.collection("users").document(uid)
             .collection("sprints").document(sprintId)
             .collection("habits")
+            .limit(AppConfig.QUERY_LIMIT_HABITS)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     Log.w(TAG, "observePersonalHabits error: ${error.message}")
@@ -843,6 +845,7 @@ class SprintCircleRepository(context: Context) {
         val reg = db.collection("users").document(uid)
             .collection("sprints").document(sprintId)
             .collection("days")
+            .limit(AppConfig.QUERY_LIMIT_DAYS)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     Log.w(TAG, "observePersonalDays error: ${error.message}")
@@ -1183,6 +1186,7 @@ class SprintCircleRepository(context: Context) {
     fun observeMyCircles(uid: String): Flow<List<Circle>> = callbackFlow {
         val reg = db.collection("circles")
             .whereArrayContains("memberUids", uid)
+            .limit(AppConfig.QUERY_LIMIT_MY_CIRCLES)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     Log.w(TAG, "observeMyCircles error: ${error.message}")
@@ -1199,6 +1203,7 @@ class SprintCircleRepository(context: Context) {
     fun observeCircleMembers(circleId: String): Flow<List<CircleMember>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("members")
+            .limit(AppConfig.MAX_CIRCLE_MEMBERS.toLong())
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -1227,6 +1232,7 @@ class SprintCircleRepository(context: Context) {
     fun observeJoinRequests(circleId: String): Flow<List<JoinRequest>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("joinRequests")
+            .limit(AppConfig.QUERY_LIMIT_JOIN_REQUESTS)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -1247,6 +1253,7 @@ class SprintCircleRepository(context: Context) {
     fun observeCircleInvites(circleId: String): Flow<List<CircleInvite>> = callbackFlow {
         val reg = db.collection("circles").document(circleId)
             .collection("invites")
+            .limit(AppConfig.QUERY_LIMIT_INVITES)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -2229,6 +2236,7 @@ class SprintCircleRepository(context: Context) {
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(peerUid)
             .collection("days")
+            .limit(AppConfig.QUERY_LIMIT_DAYS)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
@@ -2254,6 +2262,7 @@ class SprintCircleRepository(context: Context) {
         val reg = db.collection("circles").document(circleId)
             .collection("published").document(peerUid)
             .collection("reflections")
+            .limit(AppConfig.QUERY_LIMIT_DAYS)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {

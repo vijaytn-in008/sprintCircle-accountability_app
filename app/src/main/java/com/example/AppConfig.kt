@@ -51,4 +51,32 @@ object AppConfig {
     const val DEFAULT_SPRINT_START = "2026-12-16"
     const val DEFAULT_SPRINT_END = "2026-12-31"
     const val DEFAULT_SPRINT_TITLE = "Dec 16 – Dec 31, 2026"
+
+    // =========================================================================
+    // FEATURE FLAGS (switch any optional feature off in one line)
+    // =========================================================================
+    const val ENABLE_PARTNER_INTERACTIONS = true
+    const val ENABLE_VIEW_ONLY_TASK_SHARING = true
+    const val ENABLE_HABIT_TEMPLATES = true
+    const val ENABLE_DAY_CHEERS = true
+    const val ENABLE_SCREEN_TIME_SHARING = true
+
+    // =========================================================================
+    // SPARK-PLAN FIRESTORE LISTENER LIMITS (prevents unbounded snapshot reads)
+    // =========================================================================
+    const val QUERY_LIMIT_SPRINTS = 50L
+    const val QUERY_LIMIT_HABITS = 100L
+    const val QUERY_LIMIT_DAYS = 120L
+    const val QUERY_LIMIT_TODOS = 200L
+    const val QUERY_LIMIT_CIRCLE_TODOS = 100L
+    const val QUERY_LIMIT_SCHEDULE_EVENTS = 200L
+    const val QUERY_LIMIT_GOALS = 100L
+    const val QUERY_LIMIT_REVIEWS = 60L
+    const val QUERY_LIMIT_SCREEN_TIME_DAYS = 90L
+    const val QUERY_LIMIT_INTERACTIONS = 50L
+    const val QUERY_LIMIT_GRANTS = 50L
+    const val QUERY_LIMIT_CHEERS = 50L
+    const val QUERY_LIMIT_INVITES = 50L
+    const val QUERY_LIMIT_JOIN_REQUESTS = 50L
+    const val QUERY_LIMIT_MY_CIRCLES = 20L
 }
