@@ -237,6 +237,14 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidIdentityDoc(data) {
+      return data.keys().hasAll(['enc', 'updatedAt']) &&
+        data.keys().hasOnly(['enc', 'schemaVersion', 'updatedAt']) &&
+        data.enc is string && data.enc.size() >= 1 && data.enc.size() <= 32768 &&
+        (!('schemaVersion' in data) || (data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100)) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidKeyEnvelope(data, recipientUid) {
       return data.keys().hasAll(['recipientUid', 'senderUid', 'senderPublicKey', 'encryptedCircleKey', 'version', 'updatedAt']) &&
         data.keys().hasOnly(['recipientUid', 'senderUid', 'senderPublicKey', 'encryptedCircleKey', 'version', 'updatedAt']) &&
@@ -671,6 +679,14 @@ service cloud.firestore {
         allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
         allow create, update: if isSignedIn() && isValidId(uid) && docId == 'backup' &&
           request.auth.uid == uid && isValidVaultBackup(incoming());
+        allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      }
+
+      // Personal Identity (Phase 1 — zero-knowledge E2EE, owner-only, never shared)
+      match /identity/{docId} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create, update: if isSignedIn() && isValidId(uid) && docId == 'current' &&
+          request.auth.uid == uid && isValidIdentityDoc(incoming());
         allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
       }
 

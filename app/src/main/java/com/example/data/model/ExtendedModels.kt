@@ -69,6 +69,8 @@ data class PersonalTodo(
     val linkedGoalId: String = "",
     val repeatType: String = RepeatType.ONCE.name,
     val repeatDays: List<Int> = emptyList(),
+    val identityPillarId: String = "",
+    val reminders: ItemReminderConfig? = null,
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -120,6 +122,8 @@ data class ScheduleEvent(
     val linkedGoalId: String = "",
     val repeatType: String = RepeatType.ONCE.name,
     val repeatDays: List<Int> = emptyList(),
+    val identityPillarId: String = "",
+    val reminders: ItemReminderConfig? = null,
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -167,11 +171,22 @@ data class PersonalGoal(
     val reminderDaysBefore: Int = 3,
     val actionStep: String = "",
     val milestones: List<GoalMilestone> = emptyList(),
+    val horizon: String = GoalHorizon.SHORT_TERM.name,
+    val targetDate: String? = null,
+    val parentGoalId: String = "",
+    val identityPillarId: String = "",
+    val reminders: ItemReminderConfig? = null,
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 ) {
     fun type(): GoalPeriodType = GoalPeriodType.fromRaw(periodType)
+    fun goalHorizon(): GoalHorizon = GoalHorizon.fromRaw(horizon)
+
+    fun effectiveReminders(): ItemReminderConfig =
+        reminders ?: ItemReminderConfig.fromLegacyReminderDaysBefore(reminderDaysBefore)
+
+    fun effectiveTargetDate(): String? = targetDate?.takeIf { it.isNotBlank() } ?: dueDate
 
     fun effectiveProgress(): Int = if (milestones.isNotEmpty()) {
         val doneCount = milestones.count { it.done }
@@ -181,7 +196,7 @@ data class PersonalGoal(
     }
 
     fun daysUntilDue(todayIso: String = SprintDateUtils.todayIso()): Int? {
-        val due = dueDate?.let { SprintDateUtils.parseOrNull(it) } ?: return null
+        val due = effectiveTargetDate()?.let { SprintDateUtils.parseOrNull(it) } ?: return null
         val today = SprintDateUtils.parseOrNull(todayIso) ?: LocalDate.now()
         return java.time.temporal.ChronoUnit.DAYS.between(today, due).toInt()
     }
@@ -238,6 +253,7 @@ data class PeriodReview(
     val nextFocus: String = "",
     val energyScore: Int? = null,
     val lesson: String = "",
+    val identityAlignmentScore: Int? = null,
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null

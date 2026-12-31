@@ -122,6 +122,9 @@ data class PersonalHabit(
     val category: String = "",
     val repeatType: String = RepeatType.EVERYDAY.name,
     val repeatDays: List<Int> = emptyList(),
+    val linkedGoalId: String = "",
+    val identityPillarId: String = "",
+    val reminders: ItemReminderConfig? = null,
     val enc: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null

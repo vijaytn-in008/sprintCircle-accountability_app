@@ -51,4 +51,12 @@ object AppConfig {
     const val DEFAULT_SPRINT_START = "2026-12-16"
     const val DEFAULT_SPRINT_END = "2026-12-31"
     const val DEFAULT_SPRINT_TITLE = "Dec 16 – Dec 31, 2026"
+
+    // =========================================================================
+    // PHASE 1 FEATURE FLAGS (switch off in one line if needed)
+    // =========================================================================
+    const val ENABLE_IDENTITY = true
+    const val ENABLE_IDENTITY_AI_DRAFT = true
+    const val ENABLE_LONG_TERM_GOALS = true
+    const val ENABLE_ENHANCED_REMINDERS = true
 }

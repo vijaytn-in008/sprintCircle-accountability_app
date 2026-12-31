@@ -8,11 +8,16 @@ import com.example.data.model.DefaultSprintHabitTemplate
 import com.example.data.model.GoalMilestone
 import com.example.data.model.HabitPrivacy
 import com.example.data.model.HabitType
+import com.example.data.model.GoalHorizon
+import com.example.data.model.IdentityCheckpoint
+import com.example.data.model.IdentityPillar
+import com.example.data.model.ItemReminderConfig
 import com.example.data.model.PartnerInteraction
 import com.example.data.model.PeriodReview
 import com.example.data.model.PersonalDay
 import com.example.data.model.PersonalGoal
 import com.example.data.model.PersonalHabit
+import com.example.data.model.PersonalIdentity
 import com.example.data.model.PersonalScreenTime
 import com.example.data.model.PersonalSprint
 import com.example.data.model.PersonalTodo
@@ -93,6 +98,9 @@ object EncryptedPayloadCodec {
             .put("category", habit.category)
             .put("repeatType", habit.repeatType)
             .put("repeatDays", JSONArray(habit.repeatDays))
+            .put("linkedGoalId", habit.linkedGoalId)
+            .put("identityPillarId", habit.identityPillarId)
+            .put("reminders", reminderToJson(habit.reminders) ?: JSONObject.NULL)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "habit"))
     }
 
@@ -122,7 +130,10 @@ object EncryptedPayloadCodec {
                 sharedLocked = sharedLocked,
                 category = json.optString("category", ""),
                 repeatType = json.optString("repeatType", com.example.data.model.RepeatType.EVERYDAY.name),
-                repeatDays = repeatDays
+                repeatDays = repeatDays,
+                linkedGoalId = json.optString("linkedGoalId", ""),
+                identityPillarId = json.optString("identityPillarId", ""),
+                reminders = json.optJSONObject("reminders")?.toReminderConfig()
             )
         }.getOrElse {
             habit.copy(name = if (habit.name == "•" || habit.name.isBlank()) "Locked habit" else habit.name)
@@ -379,6 +390,8 @@ object EncryptedPayloadCodec {
             .put("linkedGoalId", todo.linkedGoalId)
             .put("repeatType", todo.repeatType)
             .put("repeatDays", JSONArray(todo.repeatDays))
+            .put("identityPillarId", todo.identityPillarId)
+            .put("reminders", reminderToJson(todo.reminders) ?: JSONObject.NULL)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "todo"))
     }
 
@@ -399,7 +412,9 @@ object EncryptedPayloadCodec {
                 category = json.optString("category", ""),
                 linkedGoalId = json.optString("linkedGoalId", ""),
                 repeatType = json.optString("repeatType", com.example.data.model.RepeatType.ONCE.name),
-                repeatDays = repeatDays
+                repeatDays = repeatDays,
+                identityPillarId = json.optString("identityPillarId", ""),
+                reminders = json.optJSONObject("reminders")?.toReminderConfig()
             )
         }.getOrDefault(todo)
     }
@@ -467,6 +482,8 @@ object EncryptedPayloadCodec {
             .put("linkedGoalId", event.linkedGoalId)
             .put("repeatType", event.repeatType)
             .put("repeatDays", JSONArray(event.repeatDays))
+            .put("identityPillarId", event.identityPillarId)
+            .put("reminders", reminderToJson(event.reminders) ?: JSONObject.NULL)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "schedule"))
     }
 
@@ -489,7 +506,9 @@ object EncryptedPayloadCodec {
                 linkedTodoId = json.optString("linkedTodoId", ""),
                 linkedGoalId = json.optString("linkedGoalId", ""),
                 repeatType = json.optString("repeatType", com.example.data.model.RepeatType.ONCE.name),
-                repeatDays = repeatDays
+                repeatDays = repeatDays,
+                identityPillarId = json.optString("identityPillarId", ""),
+                reminders = json.optJSONObject("reminders")?.toReminderConfig()
             )
         }.getOrDefault(event)
     }
@@ -568,6 +587,11 @@ object EncryptedPayloadCodec {
             .put("reminderDaysBefore", goal.reminderDaysBefore)
             .put("actionStep", goal.actionStep)
             .put("milestones", milestonesToJson(goal.milestones))
+            .put("horizon", goal.horizon)
+            .put("targetDate", goal.targetDate ?: JSONObject.NULL)
+            .put("parentGoalId", goal.parentGoalId)
+            .put("identityPillarId", goal.identityPillarId)
+            .put("reminders", reminderToJson(goal.reminders) ?: JSONObject.NULL)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "goal"))
     }
 
@@ -587,7 +611,12 @@ object EncryptedPayloadCodec {
                 dueDate = json.optNullableString("dueDate"),
                 reminderDaysBefore = json.optInt("reminderDaysBefore", 3).coerceIn(0, 14),
                 actionStep = json.optString("actionStep", ""),
-                milestones = milestones
+                milestones = milestones,
+                horizon = json.optString("horizon", GoalHorizon.SHORT_TERM.name),
+                targetDate = json.optNullableString("targetDate"),
+                parentGoalId = json.optString("parentGoalId", ""),
+                identityPillarId = json.optString("identityPillarId", ""),
+                reminders = json.optJSONObject("reminders")?.toReminderConfig()
             )
         }.getOrDefault(goal)
     }
@@ -637,6 +666,7 @@ object EncryptedPayloadCodec {
             .put("nextFocus", review.nextFocus)
             .put("energyScore", review.energyScore ?: JSONObject.NULL)
             .put("lesson", review.lesson)
+            .put("identityAlignmentScore", review.identityAlignmentScore ?: JSONObject.NULL)
         return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "review"))
     }
 
@@ -652,7 +682,8 @@ object EncryptedPayloadCodec {
                 misses = json.optString("misses", ""),
                 nextFocus = json.optString("nextFocus", ""),
                 energyScore = json.optNullableInt("energyScore"),
-                lesson = json.optString("lesson", "")
+                lesson = json.optString("lesson", ""),
+                identityAlignmentScore = json.optNullableInt("identityAlignmentScore")?.coerceIn(1, 10)
             )
         }.getOrDefault(review)
     }
@@ -846,5 +877,111 @@ object EncryptedPayloadCodec {
                 status = json.optString("status", item.status)
             )
         }.getOrDefault(item)
+    }
+
+    // =========================================================================
+    // 5. PHASE 1: IDENTITY & REMINDERS (ADDITIVE, ZERO-KNOWLEDGE E2EE)
+    // =========================================================================
+
+    fun reminderToJson(cfg: ItemReminderConfig?): JSONObject? {
+        if (cfg == null) return null
+        return JSONObject()
+            .put("enabled", cfg.enabled)
+            .put("offsets", JSONArray(cfg.offsets))
+            .put("customHour", cfg.customHour ?: JSONObject.NULL)
+            .put("customMinute", cfg.customMinute ?: JSONObject.NULL)
+            .put("bypassQuietHours", cfg.bypassQuietHours)
+    }
+
+    fun JSONObject.toReminderConfig(): ItemReminderConfig {
+        val offsetsArr = optJSONArray("offsets")
+        val offsets = if (offsetsArr != null) {
+            (0 until offsetsArr.length()).mapNotNull { i -> offsetsArr.optString(i).takeIf { it.isNotBlank() } }
+        } else emptyList()
+        return ItemReminderConfig(
+            enabled = optBoolean("enabled", false),
+            offsets = offsets,
+            customHour = optNullableInt("customHour"),
+            customMinute = optNullableInt("customMinute"),
+            bypassQuietHours = optBoolean("bypassQuietHours", false)
+        )
+    }
+
+    fun encryptIdentity(uid: String, vaultKey: ByteArray, identity: PersonalIdentity): String {
+        val pillarsArr = JSONArray()
+        identity.pillars.take(PersonalIdentity.MAX_PILLARS).forEach { p ->
+            pillarsArr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("label", p.label)
+                    .put("iconName", p.iconName)
+                    .put("why", p.why)
+            )
+        }
+        val cpArr = JSONArray()
+        identity.checkpoints.takeLast(PersonalIdentity.MAX_CHECKPOINTS).forEach { cp ->
+            cpArr.put(
+                JSONObject()
+                    .put("id", cp.id)
+                    .put("kind", cp.kind)
+                    .put("statement", cp.statement)
+                    .put("savedAtIso", cp.savedAtIso)
+                    .put("savedAtEpochMs", cp.savedAtEpochMs)
+            )
+        }
+        val json = JSONObject()
+            .put("currentStatement", identity.currentStatement)
+            .put("patternTags", JSONArray(identity.patternTags.take(PersonalIdentity.MAX_PATTERN_TAGS)))
+            .put("ifContinueText", identity.ifContinueText)
+            .put("ifContinueIsAiDraft", identity.ifContinueIsAiDraft)
+            .put("desiredStatement", identity.desiredStatement)
+            .put("pillars", pillarsArr)
+            .put("checkpoints", cpArr)
+            .put("todayCardDismissed", identity.todayCardDismissed)
+        return ZeroKnowledgeCrypto.encryptAesGcm(vaultKey, json.toString(), aadUser(uid, "identity"))
+    }
+
+    fun decryptIdentity(uid: String, vaultKey: ByteArray?, identity: PersonalIdentity): PersonalIdentity {
+        val raw = identity.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw) || vaultKey == null) return identity
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(vaultKey, raw!!, aadUser(uid, "identity")))
+            val pillarsArr = json.optJSONArray("pillars")
+            val pillars = if (pillarsArr != null) {
+                (0 until pillarsArr.length()).mapNotNull { i ->
+                    val o = pillarsArr.optJSONObject(i) ?: return@mapNotNull null
+                    IdentityPillar(
+                        id = o.optString("id", ""),
+                        label = o.optString("label", ""),
+                        iconName = o.optString("iconName", "WORKOUT"),
+                        why = o.optString("why", "")
+                    )
+                }.take(PersonalIdentity.MAX_PILLARS)
+            } else emptyList()
+            val cpArr = json.optJSONArray("checkpoints")
+            val checkpoints = if (cpArr != null) {
+                (0 until cpArr.length()).mapNotNull { i ->
+                    val o = cpArr.optJSONObject(i) ?: return@mapNotNull null
+                    IdentityCheckpoint(
+                        id = o.optString("id", ""),
+                        kind = o.optString("kind", "CURRENT"),
+                        statement = o.optString("statement", ""),
+                        savedAtIso = o.optString("savedAtIso", ""),
+                        savedAtEpochMs = o.optLong("savedAtEpochMs", 0L)
+                    )
+                }.takeLast(PersonalIdentity.MAX_CHECKPOINTS)
+            } else emptyList()
+            identity.copy(
+                currentStatement = json.optString("currentStatement", ""),
+                patternTags = json.optJSONArray("patternTags")?.toStringList()
+                    ?.take(PersonalIdentity.MAX_PATTERN_TAGS).orEmpty(),
+                ifContinueText = json.optString("ifContinueText", ""),
+                ifContinueIsAiDraft = json.optBoolean("ifContinueIsAiDraft", false),
+                desiredStatement = json.optString("desiredStatement", ""),
+                pillars = pillars,
+                checkpoints = checkpoints,
+                todayCardDismissed = json.optBoolean("todayCardDismissed", false)
+            )
+        }.getOrDefault(identity)
     }
 }

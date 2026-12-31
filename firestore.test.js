@@ -1051,3 +1051,51 @@ test("SELECTED habit privacy, view-only published/todos, and private partner int
   );
 });
 
+test("Phase 1 Identity: users/{uid}/identity/current is strictly owner-only", async () => {
+  const dbA = testEnv.authenticatedContext(USER_A).firestore();
+  const dbB = testEnv.authenticatedContext(USER_B).firestore();
+  const dbAnon = testEnv.unauthenticatedContext().firestore();
+  const now = pastTime();
+
+  const refA = dbA.collection("users").doc(USER_A).collection("identity").doc("current");
+  await assertSucceeds(
+    refA.set({
+      enc: "e2ee:v1:dGVzdA==:aWRlbnRpdHk=",
+      schemaVersion: 1,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(refA.get());
+
+  // Other user and unauthenticated denied
+  await assertFails(dbB.collection("users").doc(USER_A).collection("identity").doc("current").get());
+  await assertFails(
+    dbB.collection("users").doc(USER_A).collection("identity").doc("current").set({
+      enc: "e2ee:v1:dGVzdA==:ZmFrZQ==",
+      schemaVersion: 1,
+      updatedAt: now,
+    })
+  );
+  await assertFails(dbB.collection("users").doc(USER_A).collection("identity").doc("current").delete());
+  await assertFails(dbAnon.collection("users").doc(USER_A).collection("identity").doc("current").get());
+
+  // Wrong doc ID denied on create/update
+  await assertFails(
+    dbA.collection("users").doc(USER_A).collection("identity").doc("other").set({
+      enc: "e2ee:v1:dGVzdA==:aWRlbnRpdHk=",
+      updatedAt: now,
+    })
+  );
+
+  // Unexpected plaintext field denied
+  await assertFails(
+    refA.set({
+      enc: "e2ee:v1:dGVzdA==:aWRlbnRpdHk=",
+      currentStatement: "should not be plaintext",
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(refA.delete());
+});
+
