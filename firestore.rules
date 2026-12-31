@@ -245,6 +245,83 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidHandle(h) {
+      return h is string && h.matches('^[a-z0-9_]{3,20}$');
+    }
+
+    function isBlockedEitherWay(a, b) {
+      return exists(/databases/$(database)/documents/users/$(a)/blocks/$(b)) ||
+        exists(/databases/$(database)/documents/users/$(b)/blocks/$(a));
+    }
+
+    function isValidHandleDoc(data) {
+      return data.keys().hasAll(['uid', 'searchable', 'displayName', 'avatarColor']) &&
+        data.keys().hasOnly(['uid', 'searchable', 'displayName', 'avatarColor']) &&
+        isValidId(data.uid) &&
+        data.searchable is bool &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 9;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll(['displayName', 'avatarColor', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'handle', 'displayName', 'avatarColor',
+          'currentStatement', 'patternTags',
+          'desiredStatement', 'pillars',
+          'alignmentTrend', 'pillarEvidenceSummary',
+          'updatedAt'
+        ]) &&
+        (!('handle' in data) || data.handle == '' || isValidHandle(data.handle)) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 9 &&
+        (!('currentStatement' in data) || (data.currentStatement is string && data.currentStatement.size() <= 280)) &&
+        (!('patternTags' in data) || (data.patternTags is list && data.patternTags.size() <= 5)) &&
+        (!('desiredStatement' in data) || (data.desiredStatement is string && data.desiredStatement.size() <= 280)) &&
+        (!('pillars' in data) || (data.pillars is list && data.pillars.size() <= 5)) &&
+        (!('alignmentTrend' in data) || (data.alignmentTrend is list && data.alignmentTrend.size() <= 12)) &&
+        (!('pillarEvidenceSummary' in data) || (data.pillarEvidenceSummary is string && data.pillarEvidenceSummary.size() <= 300)) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDirectCircleInvite(data, inviteId, toUid) {
+      return data.keys().hasAll(['circleId', 'circleName', 'fromUid', 'fromName', 'toUid', 'expiresAt', 'createdAt']) &&
+        data.keys().hasOnly(['circleId', 'circleName', 'fromUid', 'fromName', 'toUid', 'inviteCode', 'expiresAt', 'createdAt']) &&
+        isValidId(data.circleId) &&
+        isValidId(data.fromUid) &&
+        data.toUid == toUid &&
+        inviteId == data.circleId + '_' + data.fromUid &&
+        data.circleName is string && data.circleName.size() >= 1 && data.circleName.size() <= 60 &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60 &&
+        (!('inviteCode' in data) || data.inviteCode == '' || isValidInviteCode(data.inviteCode)) &&
+        data.expiresAt is timestamp && data.expiresAt > request.time &&
+        data.expiresAt <= request.time + duration.value(8, 'd') &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCircleDirectory(data) {
+      return data.keys().hasAll(['name', 'description', 'categories', 'joinMode', 'memberCount', 'createdAt', 'lastActiveAt']) &&
+        data.keys().hasOnly(['name', 'description', 'categories', 'joinMode', 'memberCount', 'createdAt', 'lastActiveAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.description is string && data.description.size() <= 200 &&
+        data.categories is list && data.categories.size() <= 3 &&
+        (data.joinMode == 'OPEN' || data.joinMode == 'APPROVAL' || data.joinMode == 'INVITE_ONLY') &&
+        data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 50 &&
+        data.createdAt is timestamp &&
+        data.lastActiveAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['targetType', 'targetId', 'reporterUid', 'reason', 'createdAt']) &&
+        data.keys().hasOnly(['targetType', 'targetId', 'reporterUid', 'reason', 'note', 'createdAt']) &&
+        (data.targetType == 'CIRCLE' || data.targetType == 'PERSON') &&
+        isValidId(data.targetId) &&
+        data.reporterUid == request.auth.uid &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 60 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     function isValidKeyEnvelope(data, recipientUid) {
       return data.keys().hasAll(['recipientUid', 'senderUid', 'senderPublicKey', 'encryptedCircleKey', 'version', 'updatedAt']) &&
         data.keys().hasOnly(['recipientUid', 'senderUid', 'senderPublicKey', 'encryptedCircleKey', 'version', 'updatedAt']) &&
@@ -259,12 +336,14 @@ service cloud.firestore {
     // --- VALIDATION BLUEPRINTS ---
     function isValidUserProfile(data) {
       return data.keys().hasAll(['displayName', 'avatarColor', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['displayName', 'photoUrl', 'avatarColor', 'onboardingCompleted', 'e2eePublicKey', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['displayName', 'photoUrl', 'avatarColor', 'onboardingCompleted', 'e2eePublicKey', 'accountVisibility', 'handle', 'createdAt', 'updatedAt']) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
         data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 9 &&
         data.onboardingCompleted is bool &&
         (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
         (!('e2eePublicKey' in data) || data.e2eePublicKey == null || (data.e2eePublicKey is string && data.e2eePublicKey.size() <= 512)) &&
+        (!('accountVisibility' in data) || data.accountVisibility == 'PRIVATE' || data.accountVisibility == 'PUBLIC') &&
+        (!('handle' in data) || data.handle == null || data.handle == '' || isValidHandle(data.handle)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -670,7 +749,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(uid) && request.auth.uid == uid &&
         isValidUserProfile(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'avatarColor', 'onboardingCompleted', 'e2eePublicKey', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'avatarColor', 'onboardingCompleted', 'e2eePublicKey', 'accountVisibility', 'handle', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
 
@@ -688,6 +767,39 @@ service cloud.firestore {
         allow create, update: if isSignedIn() && isValidId(uid) && docId == 'current' &&
           request.auth.uid == uid && isValidIdentityDoc(incoming());
         allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      }
+
+      // Phase 2: Identity audience settings (owner-only)
+      match /identitySharing/{docId} {
+        allow get, list, delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create, update: if isSignedIn() && isValidId(uid) && docId == 'settings' && request.auth.uid == uid;
+      }
+
+      // Phase 2: Block list (owner-only)
+      match /blocks/{otherUid} {
+        allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create: if isSignedIn() && isValidId(uid) && isValidId(otherUid) &&
+          request.auth.uid == uid && uid != otherUid &&
+          incoming().keys().hasAll(['blockedUid', 'blockedAt']) &&
+          incoming().keys().hasOnly(['blockedUid', 'blockedAt']) &&
+          incoming().blockedUid == otherUid;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(uid) && isValidId(otherUid) && request.auth.uid == uid;
+      }
+
+      // Phase 2: Direct circle invitations inbox (owner reads/declines; circle owner/admin sends if unblocked)
+      match /circleInvites/{inviteId} {
+        allow get, list: if isSignedIn() && isValidId(uid) &&
+          (request.auth.uid == uid || resource.data.fromUid == request.auth.uid);
+        allow create: if isSignedIn() && isValidId(uid) && isValidId(inviteId) &&
+          isValidDirectCircleInvite(incoming(), inviteId, uid) &&
+          incoming().fromUid == request.auth.uid &&
+          incoming().fromUid != uid &&
+          isCircleAdminOrOwner(incoming().circleId) &&
+          !isBlockedEitherWay(uid, request.auth.uid);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(uid) &&
+          (request.auth.uid == uid || existing().fromUid == request.auth.uid);
       }
 
       // Personal Sprints, Habits & Days
@@ -1039,6 +1151,7 @@ service cloud.firestore {
           isValidPartnerInteraction(incoming(), cid) &&
           request.auth.uid == incoming().senderUid &&
           incoming().senderUid != incoming().recipientUid &&
+          !isBlockedEitherWay(incoming().recipientUid, request.auth.uid) &&
           isCircleMember(cid, incoming().senderUid) &&
           isCircleMember(cid, incoming().recipientUid) &&
           incoming().status == 'SENT' &&
@@ -1237,6 +1350,19 @@ service cloud.firestore {
           allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) && isValidIsoDate(dateId) &&
             (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
         }
+
+        // Phase 2: Circle-key E2EE Identity projection (readable by circle members only)
+        match /identity/{docId} {
+          allow get, list: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) &&
+            isCircleMember(cid, request.auth.uid) && isCircleMember(cid, ownerUid);
+          allow create, update: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) &&
+            docId == 'current' && request.auth.uid == ownerUid && isCircleMember(cid, ownerUid) &&
+            incoming().keys().hasAll(['ownerUid', 'enc', 'updatedAt']) &&
+            incoming().ownerUid == ownerUid &&
+            isValidOptionalEnc(incoming());
+          allow delete: if isSignedIn() && isValidId(cid) && isValidId(ownerUid) &&
+            (request.auth.uid == ownerUid || isCircleAdminOrOwner(cid));
+        }
       }
     }
 
@@ -1246,6 +1372,45 @@ service cloud.firestore {
     match /appConfig/{docId} {
       allow get: if isSignedIn() && docId == 'androidUpdate';
       allow list, create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // 5. PHASE 2: HANDLES, PUBLIC PROFILES, CIRCLE DIRECTORY & REPORTS
+    // =========================================================================
+
+    // Unique handles: exact get allowed for signed-in; list allowed ONLY for searchable (PUBLIC) handles
+    match /handles/{handleLower} {
+      allow get: if isSignedIn() && isValidHandle(handleLower);
+      allow list: if isSignedIn() && resource.data.searchable == true;
+      allow create: if isSignedIn() && isValidHandle(handleLower) &&
+        isValidHandleDoc(incoming()) && incoming().uid == request.auth.uid;
+      allow update: if isSignedIn() && isValidHandle(handleLower) &&
+        isValidHandleDoc(incoming()) &&
+        existing().uid == request.auth.uid && incoming().uid == request.auth.uid;
+      allow delete: if isSignedIn() && isValidHandle(handleLower) && existing().uid == request.auth.uid;
+    }
+
+    // Public profiles (plaintext ONLY for explicitly published EVERYONE fields; blocks enforced)
+    match /publicProfiles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && !isBlockedEitherWay(uid, request.auth.uid);
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(uid) &&
+        request.auth.uid == uid && isValidPublicProfile(incoming());
+      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+    }
+
+    // Public circle discovery directory (ZERO private fields, members, or encrypted payloads)
+    match /circleDirectory/{cid} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(cid) &&
+        isCircleAdminOrOwner(cid) && isValidCircleDirectory(incoming());
+      allow delete: if isSignedIn() && isValidId(cid) && isCircleAdminOrOwner(cid);
+    }
+
+    // Abuse/safety reports (create-only for signed-in users; admin console review only)
+    match /reports/{reportId} {
+      allow read, list, update, delete: if false;
+      allow create: if isSignedIn() && isValidId(reportId) && isValidReport(incoming());
     }
   }
 }

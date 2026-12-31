@@ -1099,3 +1099,135 @@ test("Phase 1 Identity: users/{uid}/identity/current is strictly owner-only", as
   await assertSucceeds(refA.delete());
 });
 
+test("Phase 2: handles, PRIVATE un-listable, blocks, direct invites, circleDirectory, publicProfiles & reports", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = pastTime();
+    await db.collection("circles").doc(CIRCLE_1).set({
+      name: "Open Crew",
+      ownerUid: USER_A,
+      adminUids: [USER_A],
+      memberUids: [USER_A],
+      requireApproval: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("circles").doc(CIRCLE_1).collection("members").doc(USER_A).set(
+      memberDoc(USER_A, "OWNER")
+    );
+  });
+
+  const dbA = testEnv.authenticatedContext(USER_A).firestore();
+  const dbB = testEnv.authenticatedContext(USER_B).firestore();
+  const dbC = testEnv.authenticatedContext(USER_C).firestore();
+  const now = pastTime();
+  const exp7d = futureTime(7);
+
+  // 1. Handle uniqueness & ownership; PRIVATE handle is never listable
+  await assertSucceeds(
+    dbA.collection("handles").doc("alice_dev").set({
+      uid: USER_A, searchable: true, displayName: "Alice", avatarColor: "#FF2E88"
+    })
+  );
+  await assertSucceeds(
+    dbB.collection("handles").doc("bob_priv").set({
+      uid: USER_B, searchable: false, displayName: "Bob", avatarColor: "#00B4D8"
+    })
+  );
+  // B cannot overwrite A's handle
+  await assertFails(
+    dbB.collection("handles").doc("alice_dev").set({
+      uid: USER_B, searchable: true, displayName: "Evil", avatarColor: "#000000"
+    })
+  );
+  // Exact lookup works for PRIVATE handle
+  await assertSucceeds(dbC.collection("handles").doc("bob_priv").get());
+  // Listing only searchable==true succeeds; unfiltered list fails (PRIVATE never listable)
+  await assertSucceeds(dbC.collection("handles").where("searchable", "==", true).get());
+  await assertFails(dbC.collection("handles").get());
+
+  // 2. Public profile: owner writes allowed fields; private fields rejected
+  await assertSucceeds(
+    dbA.collection("publicProfiles").doc(USER_A).set({
+      handle: "alice_dev",
+      displayName: "Alice",
+      avatarColor: "#FF2E88",
+      desiredStatement: "Consistent builder",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    dbA.collection("publicProfiles").doc(USER_A).set({
+      displayName: "Alice",
+      avatarColor: "#FF2E88",
+      ifContinueText: "MUST NOT BE PUBLIC",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(dbC.collection("publicProfiles").doc(USER_A).get());
+  await assertFails(dbC.collection("publicProfiles").get());
+
+  // 3. Block list prevents invite & public profile read
+  await assertSucceeds(
+    dbB.collection("users").doc(USER_B).collection("blocks").doc(USER_A).set({
+      blockedUid: USER_A, blockedAt: now,
+    })
+  );
+  await assertFails(
+    dbA.collection("users").doc(USER_B).collection("circleInvites").doc(`${CIRCLE_1}_${USER_A}`).set({
+      circleId: CIRCLE_1, circleName: "Open Crew", fromUid: USER_A, fromName: "Alice", toUid: USER_B, expiresAt: exp7d, createdAt: now
+    })
+  );
+  // Unblocked user C can receive invite from owner A
+  await assertSucceeds(
+    dbA.collection("users").doc(USER_C).collection("circleInvites").doc(`${CIRCLE_1}_${USER_A}`).set({
+      circleId: CIRCLE_1, circleName: "Open Crew", fromUid: USER_A, fromName: "Alice", toUid: USER_C, expiresAt: exp7d, createdAt: now
+    })
+  );
+  // Non-admin C cannot send invite for CIRCLE_1
+  await assertFails(
+    dbC.collection("users").doc(USER_B).collection("circleInvites").doc(`${CIRCLE_1}_${USER_C}`).set({
+      circleId: CIRCLE_1, circleName: "Open Crew", fromUid: USER_C, fromName: "Carl", toUid: USER_B, expiresAt: exp7d, createdAt: now
+    })
+  );
+  // When A blocks C, C can no longer read A's public profile
+  await assertSucceeds(
+    dbA.collection("users").doc(USER_A).collection("blocks").doc(USER_C).set({
+      blockedUid: USER_C, blockedAt: now,
+    })
+  );
+  await assertFails(dbC.collection("publicProfiles").doc(USER_A).get());
+
+  // 4. circleDirectory rejects private fields; non-members cannot read OPEN circle data
+  await assertSucceeds(
+    dbA.collection("circleDirectory").doc(CIRCLE_1).set({
+      name: "Open Crew", description: "Daily runners", categories: ["WORKOUT"],
+      joinMode: "OPEN", memberCount: 1, createdAt: now, lastActiveAt: now,
+    })
+  );
+  await assertFails(
+    dbA.collection("circleDirectory").doc(CIRCLE_1).set({
+      name: "Open Crew", description: "Leak", categories: ["WORKOUT"],
+      joinMode: "OPEN", memberCount: 1, memberUids: [USER_A], createdAt: now, lastActiveAt: now,
+    })
+  );
+  await assertSucceeds(dbB.collection("circleDirectory").get());
+  await assertFails(dbB.collection("circles").doc(CIRCLE_1).get());
+
+  // 5. Reports are create-only (unreadable by clients)
+  await assertSucceeds(
+    dbB.collection("reports").doc("rep_1").set({
+      targetType: "CIRCLE", targetId: CIRCLE_1, reporterUid: USER_B, reason: "Spam", note: "test", createdAt: now
+    })
+  );
+  await assertFails(dbB.collection("reports").doc("rep_1").get());
+  await assertFails(dbA.collection("reports").get());
+
+  // 6. Version skew: legacy v1.0.2 profile without accountVisibility/handle still writes cleanly
+  await assertSucceeds(
+    dbC.collection("users").doc(USER_C).set({
+      displayName: "Legacy Carl", avatarColor: "#22C58B", onboardingCompleted: true, createdAt: now, updatedAt: now
+    })
+  );
+});
+
