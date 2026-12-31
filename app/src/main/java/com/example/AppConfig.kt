@@ -68,4 +68,13 @@ object AppConfig {
     const val ENABLE_DIRECT_INVITES = true
     const val ENABLE_CIRCLE_DISCOVERY = true
     const val DISCOVERY_PAGE_SIZE = 20L
+
+    // =========================================================================
+    // PHASE 3 FEATURE FLAGS (switch off in one line if needed)
+    // =========================================================================
+    const val ENABLE_CIRCLE_CHAT = true
+    const val CHAT_PAGE_SIZE = 30L
+    const val CHAT_MESSAGE_MAX_LENGTH = 1000
+    const val CHAT_RETENTION_DAYS = 30L
+    const val CHAT_POLL_INTERVAL_MINUTES = 15L
 }

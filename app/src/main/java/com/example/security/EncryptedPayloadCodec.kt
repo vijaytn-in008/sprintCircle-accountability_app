@@ -1056,4 +1056,44 @@ object EncryptedPayloadCodec {
             )
         }.getOrDefault(item)
     }
+
+    // =========================================================================
+    // PHASE 3: CIRCLE GROUP CHAT MESSAGES (encrypted with circleKey)
+    // =========================================================================
+
+    fun encryptChatMessage(
+        circleId: String,
+        circleKey: ByteArray,
+        msg: com.example.data.model.ChatMessage
+    ): String {
+        val json = JSONObject()
+            .put("text", msg.text.take(com.example.AppConfig.CHAT_MESSAGE_MAX_LENGTH))
+            .put("templateId", msg.templateId)
+            .put("replyToPreview", msg.replyToPreview.take(120))
+            .put("shareKind", msg.shareKind)
+            .put("shareTitle", msg.shareTitle.take(140))
+        return ZeroKnowledgeCrypto.encryptAesGcm(circleKey, json.toString(), aadCircle(circleId, "chat_msg"))
+    }
+
+    fun decryptChatMessage(
+        circleId: String,
+        circleKey: ByteArray?,
+        msg: com.example.data.model.ChatMessage
+    ): com.example.data.model.ChatMessage {
+        if (msg.deleted) return msg.copy(text = "", templateId = "", replyToPreview = "", shareKind = "", shareTitle = "", undecryptable = false)
+        val raw = msg.enc
+        if (!ZeroKnowledgeCrypto.isEncryptedPayload(raw)) return msg.copy(undecryptable = raw.isNotBlank())
+        if (circleKey == null) return msg.copy(undecryptable = true)
+        return runCatching {
+            val json = JSONObject(ZeroKnowledgeCrypto.decryptAesGcm(circleKey, raw, aadCircle(circleId, "chat_msg")))
+            msg.copy(
+                text = json.optString("text", ""),
+                templateId = json.optString("templateId", ""),
+                replyToPreview = json.optString("replyToPreview", ""),
+                shareKind = json.optString("shareKind", ""),
+                shareTitle = json.optString("shareTitle", ""),
+                undecryptable = false
+            )
+        }.getOrElse { msg.copy(undecryptable = true) }
+    }
 }
