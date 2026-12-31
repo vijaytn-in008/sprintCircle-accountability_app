@@ -978,17 +978,17 @@ test("SELECTED habit privacy, view-only published/todos, and private partner int
   const dbC = testEnv.authenticatedContext(USER_C).firestore();
   const now = pastTime();
 
-  // 1. Personal habit with 'SELECTED' privacy is accepted
+  // 1. Personal habit with 'SELECTED' privacy is accepted (visibleToUids is encrypted inside enc)
   await assertSucceeds(
     dbA.collection("users").doc(USER_A).collection("sprints").doc("s1").collection("habits").doc("h_sel").set({
-      name: "Study 1h",
+      name: "•",
       type: "TO_PURSUE",
       identity: "",
       target: "",
       order: 0,
       archived: false,
       privacy: "SELECTED",
-      visibleToUids: [USER_B],
+      enc: "e2ee:v1:dGVzdA==:aGFiaXQ=",
       createdAt: now,
       updatedAt: now,
     })
@@ -998,6 +998,7 @@ test("SELECTED habit privacy, view-only published/todos, and private partner int
   await assertSucceeds(
     dbA.collection("circles").doc(CIRCLE_1).collection("published").doc(USER_A).collection("todos").doc("t1").set({
       ownerUid: USER_A,
+      title: "•",
       done: false,
       enc: "e2ee:v1:dGVzdA==:dG9kbw==",
       updatedAt: now,
@@ -1016,17 +1017,23 @@ test("SELECTED habit privacy, view-only published/todos, and private partner int
     dbC.collection("circles").doc(CIRCLE_1).collection("published").doc(USER_A).collection("todos").doc("t1").get()
   );
 
-  // 3. Partner interactions: A sends to B; B reads and replies; C blocked; A cannot fake reply
+  // 3. Partner interactions: A sends to B; B reads and answers; C blocked; A cannot fake reply
   await assertSucceeds(
     dbA.collection("circles").doc(CIRCLE_1).collection("interactions").doc("int1").set({
       circleId: CIRCLE_1,
       senderUid: USER_A,
+      senderName: "Alice",
       recipientUid: USER_B,
+      recipientName: "Bob",
       kind: "QUESTION",
-      presetId: "q_how_going",
-      status: "PENDING",
+      templateId: "q_how_going",
+      promptText: "•",
+      replyCode: "",
+      replyText: "",
+      status: "SENT",
       enc: "e2ee:v1:dGVzdA==:cXVlc3Rpb24=",
       createdAt: now,
+      updatedAt: now,
     })
   );
   await assertSucceeds(
@@ -1037,16 +1044,20 @@ test("SELECTED habit privacy, view-only published/todos, and private partner int
   );
   await assertFails(
     dbA.collection("circles").doc(CIRCLE_1).collection("interactions").doc("int1").update({
-      status: "REPLIED",
+      replyCode: "good",
+      replyText: "•",
+      status: "ANSWERED",
       enc: "e2ee:v1:dGVzdA==:ZmFrZQ==",
-      respondedAt: now,
+      updatedAt: now,
     })
   );
   await assertSucceeds(
     dbB.collection("circles").doc(CIRCLE_1).collection("interactions").doc("int1").update({
-      status: "REPLIED",
+      replyCode: "good",
+      replyText: "•",
+      status: "ANSWERED",
       enc: "e2ee:v1:dGVzdDI=:cmVwbHk=",
-      respondedAt: now,
+      updatedAt: now,
     })
   );
 });
