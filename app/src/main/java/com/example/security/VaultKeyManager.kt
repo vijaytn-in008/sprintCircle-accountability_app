@@ -8,6 +8,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.security.PrivateKey
 import java.security.PublicKey
@@ -140,33 +141,55 @@ class VaultKeyManager private constructor(private val appContext: Context) {
             .commit()
     }
 
+    fun hasLocalUserVault(uid: String): Boolean = loadLocalUserVault(uid) != null
+
     private suspend fun publishUserPublicKeyIfNeeded(db: FirebaseFirestore, uid: String, pubB64: String) {
         runCatching {
-            db.collection("users").document(uid)
-                .set(mapOf("e2eePublicKey" to pubB64), SetOptions.merge())
-                .await()
+            withTimeoutOrNull(4_000L) {
+                db.collection("users").document(uid)
+                    .set(mapOf("e2eePublicKey" to pubB64), SetOptions.merge())
+                    .await()
+            }
         }
     }
 
-    suspend fun initializeForUser(db: FirebaseFirestore, uid: String): VaultInitResult {
+    suspend fun initializeForUser(
+        db: FirebaseFirestore,
+        uid: String,
+        isOffline: Boolean = false
+    ): VaultInitResult {
         val local = loadLocalUserVault(uid)
-        val serverBackupSnap = runCatching {
-            db.collection("users").document(uid)
-                .collection("vault").document("backup")
-                .get()
-                .await()
+        // Offline fast path: never block or fail opening an existing local vault
+        if (local != null && isOffline) {
+            return VaultInitResult(
+                ready = true,
+                needsPassphraseRestore = false,
+                hasRecoveryBackup = backupExistsMap[uid] == true
+            )
+        }
+        val serverBackupSnap = if (isOffline) null else runCatching {
+            withTimeoutOrNull(4_000L) {
+                db.collection("users").document(uid)
+                    .collection("vault").document("backup")
+                    .get()
+                    .await()
+            }
         }.getOrNull()
         val backupExists = serverBackupSnap?.exists() == true &&
             !(serverBackupSnap.getString("cipher") ?: serverBackupSnap.getString("enc")).isNullOrBlank()
-        backupExistsMap[uid] = backupExists
+        if (serverBackupSnap != null) {
+            backupExistsMap[uid] = backupExists
+        }
 
         if (local != null) {
-            publishUserPublicKeyIfNeeded(db, uid, local.ecPublicKeyB64)
+            if (!isOffline) {
+                publishUserPublicKeyIfNeeded(db, uid, local.ecPublicKeyB64)
+            }
             mirrorToBlockStore(uid)
             return VaultInitResult(
                 ready = true,
                 needsPassphraseRestore = false,
-                hasRecoveryBackup = backupExists
+                hasRecoveryBackup = backupExistsMap[uid] == true
             )
         }
 

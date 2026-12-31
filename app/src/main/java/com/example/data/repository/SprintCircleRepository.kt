@@ -41,10 +41,12 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
@@ -121,20 +123,43 @@ class SprintCircleRepository(context: Context) {
         awaitClose { auth.removeAuthStateListener(listener) }
     }
 
-    suspend fun ensureUserProfile(user: FirebaseUser): UserProfile {
+    suspend fun ensureUserProfile(user: FirebaseUser, isOffline: Boolean = false): UserProfile {
         val ref = db.collection("users").document(user.uid)
-        val snap = try {
-            ref.get().await()
-        } catch (e: Exception) {
-            FirestoreErrorHandler.handleFirestoreError(e, OperationType.GET, "users/${user.uid}")
+        val initialName = (user.displayName ?: "").trim().ifBlank { "Member" }.take(60)
+        val photo = user.photoUrl?.toString()?.take(500)
+        val fallbackProfile = UserProfile(
+            uid = user.uid,
+            displayName = initialName,
+            photoUrl = photo,
+            avatarColor = "#FF2E88",
+            onboardingCompleted = vaultManager.hasLocalUserVault(user.uid),
+            createdAt = Timestamp.now(),
+            updatedAt = Timestamp.now()
+        )
+
+        // Check persistent Firestore cache first so offline launches are instant
+        val cachedSnap = runCatching { ref.get(Source.CACHE).await() }.getOrNull()
+        val cachedProfile = if (cachedSnap != null && cachedSnap.exists()) {
+            cachedSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else null
+
+        if (isOffline) {
+            return cachedProfile ?: fallbackProfile
+        }
+
+        val snap = runCatching {
+            withTimeoutOrNull(4_000L) { ref.get().await() }
+        }.getOrNull()
+
+        if (snap == null) {
+            // Network timeout / unreachable: never block or sign out an authenticated user
+            return cachedProfile ?: fallbackProfile
         }
         if (snap.exists()) {
             return snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                ?: UserProfile(uid = user.uid, displayName = user.displayName ?: "Member")
+                ?: cachedProfile ?: fallbackProfile
         }
 
-        val initialName = (user.displayName ?: "").trim().ifBlank { "Member" }.take(60)
-        val photo = user.photoUrl?.toString()?.take(500)
         val payload = mapOf<String, Any?>(
             "displayName" to initialName,
             "photoUrl" to photo,
@@ -144,21 +169,12 @@ class SprintCircleRepository(context: Context) {
             "updatedAt" to FieldValue.serverTimestamp()
         ).filterValues { it != null }
 
-        try {
-            ref.set(payload).await()
-        } catch (e: Exception) {
-            FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "users/${user.uid}")
+        // Queue profile creation; never hang forever if connection drops mid-login
+        runCatching {
+            withTimeoutOrNull(4_000L) { ref.set(payload).await() }
         }
 
-        return UserProfile(
-            uid = user.uid,
-            displayName = initialName,
-            photoUrl = photo,
-            avatarColor = "#FF2E88",
-            onboardingCompleted = false,
-            createdAt = Timestamp.now(),
-            updatedAt = Timestamp.now()
-        )
+        return cachedProfile ?: fallbackProfile.copy(onboardingCompleted = false)
     }
 
     fun observeUserProfile(uid: String): Flow<UserProfile?> = callbackFlow {
@@ -214,8 +230,10 @@ class SprintCircleRepository(context: Context) {
         }
     }
 
-    suspend fun ensureVaultInitialized(uid: String): VaultInitResult =
-        vaultManager.initializeForUser(db, uid)
+    suspend fun ensureVaultInitialized(uid: String, isOffline: Boolean = false): VaultInitResult =
+        vaultManager.initializeForUser(db, uid, isOffline)
+
+    fun hasLocalVault(uid: String): Boolean = vaultManager.hasLocalUserVault(uid)
 
     suspend fun createVaultBackup(uid: String, passphrase: String): Result<Unit> =
         vaultManager.createPassphraseBackup(db, uid, passphrase)

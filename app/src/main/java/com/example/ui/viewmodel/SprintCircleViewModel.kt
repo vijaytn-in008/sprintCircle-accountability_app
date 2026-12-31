@@ -205,8 +205,21 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
             }
         }
         viewModelScope.launch {
+            var prevOnline = connectivityObserver.isCurrentlyOnline()
+            _uiState.update { it.copy(isOffline = !prevOnline) }
             connectivityObserver.observeOnlineStatus().collect { online ->
                 _uiState.update { it.copy(isOffline = !online) }
+                if (!prevOnline && online) {
+                    val uid = _uiState.value.userProfile?.uid
+                    if (!_uiState.value.isGuest && !uid.isNullOrBlank()) {
+                        repository.currentUser?.let { u ->
+                            runCatching { repository.ensureUserProfile(u, isOffline = false) }
+                        }
+                        runCatching { repository.ensureVaultInitialized(uid, isOffline = false) }
+                        checkForAppUpdate(manual = false)
+                    }
+                }
+                prevOnline = online
             }
         }
         viewModelScope.launch {
@@ -327,9 +340,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                 preferences.setGuestMode(false)
             }
             _uiState.update { it.copy(authLoading = true, authError = null, vaultError = null, isGuest = false) }
+            val offlineNow = !connectivityObserver.isCurrentlyOnline()
             try {
-                val profile = repository.ensureUserProfile(user)
-                val vaultInit = repository.ensureVaultInitialized(user.uid)
+                val profile = repository.ensureUserProfile(user, isOffline = offlineNow)
+                val vaultInit = repository.ensureVaultInitialized(user.uid, isOffline = offlineNow)
                 val hasGooglePm = repository.hasGoogleBackupSaved(user.uid)
                 _uiState.update {
                     it.copy(
@@ -337,6 +351,7 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                         authLoading = false,
                         authError = null,
                         isGuest = false,
+                        isOffline = offlineNow,
                         hasGoogleKeyBackup = hasGooglePm,
                         userProfile = profile,
                         vaultReady = vaultInit.ready,
@@ -349,12 +364,36 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Profile init failed", e)
-                _uiState.update {
-                    it.copy(
-                        authStage = AuthStage.SIGNED_OUT,
-                        authLoading = false,
-                        authError = FirestoreErrorHandler.friendlyMessage(e)
+                val hasLocal = repository.hasLocalVault(user.uid)
+                if (offlineNow || hasLocal) {
+                    val fallback = UserProfile(
+                        uid = user.uid,
+                        displayName = (user.displayName ?: "").trim().ifBlank { "Member" }.take(60),
+                        photoUrl = user.photoUrl?.toString()?.take(500),
+                        onboardingCompleted = hasLocal
                     )
+                    _uiState.update {
+                        it.copy(
+                            authStage = AuthStage.SIGNED_IN,
+                            authLoading = false,
+                            authError = null,
+                            isGuest = false,
+                            isOffline = true,
+                            userProfile = fallback,
+                            vaultReady = hasLocal,
+                            needsVaultPassphraseRestore = !hasLocal
+                        )
+                    }
+                    if (hasLocal) startSignedInSession(user.uid)
+                    showMessage("You're offline — loaded your cached session.")
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            authStage = AuthStage.SIGNED_OUT,
+                            authLoading = false,
+                            authError = FirestoreErrorHandler.friendlyMessage(e)
+                        )
+                    }
                 }
             }
         }
