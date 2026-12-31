@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Insights
@@ -219,7 +220,10 @@ fun CircleScreen(
     onDeclineDirectInvite: (com.example.data.model.DirectCircleInvite) -> Unit = {},
     onOpenFindPeople: () -> Unit = {},
     onOpenDiscoverCircles: () -> Unit = {},
-    onOpenCircleDiscoverySettings: (Circle) -> Unit = {}
+    onOpenCircleDiscoverySettings: (Circle) -> Unit = {},
+    unreadChatCircleIds: Set<String> = emptySet(),
+    onOpenCircleChat: (Circle) -> Unit = {},
+    onOpenChatInbox: () -> Unit = {}
 ) {
     val tokens = LocalSprintTokens.current
     val context = LocalContext.current
@@ -342,6 +346,37 @@ fun CircleScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (com.example.AppConfig.ENABLE_CIRCLE_CHAT) {
+                                Surface(
+                                    color = tokens.surface,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, tokens.divider),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .testTag("circle_chat_inbox_button")
+                                        .clickable { onOpenChatInbox() }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Forum,
+                                            contentDescription = "Circle chat inbox",
+                                            tint = tokens.textPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        if (unreadChatCircleIds.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 8.dp, end = 8.dp)
+                                                    .size(9.dp)
+                                                    .clip(CircleShape)
+                                                    .background(tokens.accent)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Surface(
                                 color = tokens.surface,
                                 shape = RoundedCornerShape(12.dp),
@@ -626,6 +661,34 @@ fun CircleScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
+                                            if (com.example.AppConfig.ENABLE_CIRCLE_CHAT) {
+                                                val hasUnread = item.circle.id in unreadChatCircleIds
+                                                Box {
+                                                    IconButton(
+                                                        onClick = { onOpenCircleChat(item.circle) },
+                                                        modifier = Modifier
+                                                            .size(34.dp)
+                                                            .testTag("circle_chat_icon_${item.circle.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Forum,
+                                                            contentDescription = "Open ${item.circle.name} chat",
+                                                            tint = if (hasUnread) tokens.accent else tokens.textSecondary,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                    if (hasUnread) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(4.dp)
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(tokens.accent)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             Text(
                                                 text = "Your week ${myStats.weekAveragePercent}%",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
@@ -748,6 +811,30 @@ fun CircleScreen(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = tokens.textSecondary
                                                 )
+                                            }
+                                            if (com.example.AppConfig.ENABLE_CIRCLE_CHAT) {
+                                                Box {
+                                                    IconButton(
+                                                        onClick = { onOpenCircleChat(activeCircle) },
+                                                        modifier = Modifier.testTag("circle_detail_chat_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Forum,
+                                                            contentDescription = "Open circle chat",
+                                                            tint = if (activeCircle.id in unreadChatCircleIds) tokens.accent else tokens.textPrimary
+                                                        )
+                                                    }
+                                                    if (activeCircle.id in unreadChatCircleIds) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(8.dp)
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(tokens.accent)
+                                                        )
+                                                    }
+                                                }
                                             }
                                             TextButton(
                                                 onClick = { showSharingEditor = true },

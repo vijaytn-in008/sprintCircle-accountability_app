@@ -148,6 +148,8 @@ fun SettingsScreen(
     onUpdateScreenTimeGrant: (circleId: String, grantId: String, status: ScreenTimeGrantStatus, level: ScreenTimeLevel) -> Unit = { _, _, _, _ -> },
     onUpdateDailyReminder: (enabled: Boolean, hour: Int, minute: Int) -> Unit = { _, _, _ -> },
     onUpdatePeerCompletionAlerts: (enabled: Boolean) -> Unit = {},
+    chatNotificationsEnabled: Boolean = true,
+    onToggleChatNotifications: (Boolean) -> Unit = {},
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetAccentStyle: (AccentStyle) -> Unit,
     onImportPdf: () -> Unit,
@@ -525,6 +527,20 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("settings_peer_alerts_switch")
                             )
                         }
+                    }
+                }
+            }
+
+            // 5b. Phase 3: Messages
+            if (com.example.AppConfig.ENABLE_CIRCLE_CHAT) {
+                item(key = "settings_messages") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SprintSectionHeader(title = "Messages")
+                        com.example.ui.chat.MessagesSettingsCard(
+                            isGuest = isGuest,
+                            notificationsEnabled = chatNotificationsEnabled,
+                            onToggleNotifications = onToggleChatNotifications
+                        )
                     }
                 }
             }

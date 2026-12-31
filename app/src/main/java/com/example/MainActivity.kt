@@ -128,7 +128,8 @@ private enum class SecondaryScreen {
     SPRINT,
     SCREEN_TIME,
     PRIVACY_CENTER,
-    IDENTITY
+    IDENTITY,
+    CIRCLE_CHAT
 }
 
 class MainActivity : ComponentActivity() {
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
             val viewModel: SprintCircleViewModel = viewModel()
             val extViewModel: ExtendedFeaturesViewModel = viewModel()
             val phase2ViewModel: com.example.ui.viewmodel.Phase2ViewModel = viewModel()
+            val chatViewModel: com.example.ui.viewmodel.ChatViewModel = viewModel()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
             SprintCircleTheme(
@@ -151,7 +153,8 @@ class MainActivity : ComponentActivity() {
                 SprintCircleAppRoot(
                     viewModel = viewModel,
                     extViewModel = extViewModel,
-                    phase2ViewModel = phase2ViewModel
+                    phase2ViewModel = phase2ViewModel,
+                    chatViewModel = chatViewModel
                 )
             }
         }
@@ -162,11 +165,13 @@ class MainActivity : ComponentActivity() {
 private fun SprintCircleAppRoot(
     viewModel: SprintCircleViewModel,
     extViewModel: ExtendedFeaturesViewModel,
-    phase2ViewModel: com.example.ui.viewmodel.Phase2ViewModel = viewModel()
+    phase2ViewModel: com.example.ui.viewmodel.Phase2ViewModel = viewModel(),
+    chatViewModel: com.example.ui.viewmodel.ChatViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val extState by extViewModel.uiState.collectAsStateWithLifecycle()
     val phase2State by phase2ViewModel.uiState.collectAsStateWithLifecycle()
+    val chatState by chatViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -180,10 +185,21 @@ private fun SprintCircleAppRoot(
     var showAiCreatorDialog by rememberSaveable { mutableStateOf(false) }
     var showFindPeopleDialog by rememberSaveable { mutableStateOf(false) }
     var showDiscoverDialog by rememberSaveable { mutableStateOf(false) }
+    var showChatInboxDialog by rememberSaveable { mutableStateOf(false) }
     var discoverySettingsCircle by remember { mutableStateOf<com.example.data.model.Circle?>(null) }
 
     LaunchedEffect(state.userProfile?.uid, state.isGuest) {
         phase2ViewModel.syncUser(state.userProfile?.uid, state.isGuest)
+    }
+
+    LaunchedEffect(state.userProfile?.uid, state.isGuest, state.circles, phase2State.blockedUids) {
+        chatViewModel.syncUser(state.userProfile?.uid, state.isGuest, state.circles, phase2State.blockedUids)
+    }
+
+    LaunchedEffect(chatState.message) {
+        val m = chatState.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(m)
+        chatViewModel.clearMessage()
     }
 
     LaunchedEffect(phase2State.message) {
@@ -217,6 +233,15 @@ private fun SprintCircleAppRoot(
             "PLAN" -> currentTab = HomeTab.PLAN
             "GOALS" -> currentTab = HomeTab.GOALS
             "TODAY" -> currentTab = HomeTab.TODAY
+        }
+        val openChatCid = (context as? ComponentActivity)?.intent?.getStringExtra(
+            com.example.data.notifications.ChatNotificationHelper.EXTRA_OPEN_CIRCLE_CHAT_ID
+        )
+        if (!openChatCid.isNullOrBlank()) {
+            state.circles.firstOrNull { it.id == openChatCid }?.let { c ->
+                chatViewModel.openChat(c)
+                activeSecondary = SecondaryScreen.CIRCLE_CHAT
+            }
         }
     }
 
@@ -887,6 +912,55 @@ private fun SprintCircleAppRoot(
                                                 onUnpublishPublicIdentity = { phase2ViewModel.unpublishPublicIdentity(profile.uid) }
                                             )
 
+                                            SecondaryScreen.CIRCLE_CHAT -> {
+                                                val chatCircle = chatState.openCircle
+                                                if (chatCircle != null) {
+                                                    com.example.ui.chat.CircleChatScreen(
+                                                        circle = chatCircle,
+                                                        members = state.membersByCircle[chatCircle.id].orEmpty(),
+                                                        myUid = profile.uid,
+                                                        isAdminOrOwner = chatCircle.isAdminOrOwner(profile.uid),
+                                                        messages = chatState.messages,
+                                                        blockedUids = phase2State.blockedUids,
+                                                        loading = chatState.loading,
+                                                        loadingOlder = chatState.loadingOlder,
+                                                        hasMore = chatState.hasMore,
+                                                        isOffline = chatState.isOffline,
+                                                        sending = chatState.sending,
+                                                        isMuted = chatCircle.id in chatState.meta.mutedCircleIds,
+                                                        searchQuery = chatState.searchQuery,
+                                                        replyTarget = chatState.replyTarget,
+                                                        onBack = {
+                                                            chatViewModel.closeChat()
+                                                            activeSecondary = null
+                                                        },
+                                                        onToggleMute = {
+                                                            chatViewModel.setCircleMuted(
+                                                                chatCircle.id,
+                                                                chatCircle.id !in chatState.meta.mutedCircleIds
+                                                            )
+                                                        },
+                                                        onSearchQueryChange = chatViewModel::setSearchQuery,
+                                                        onLoadOlder = chatViewModel::loadOlder,
+                                                        onSendText = chatViewModel::sendText,
+                                                        onSendNudge = chatViewModel::sendNudge,
+                                                        onSendQuestion = chatViewModel::sendQuestion,
+                                                        onSendQuestionReply = chatViewModel::sendQuestionReply,
+                                                        onSendCheer = chatViewModel::sendCheer,
+                                                        onSendShare = chatViewModel::sendShare,
+                                                        onSetReplyTarget = chatViewModel::setReplyTarget,
+                                                        onToggleReaction = chatViewModel::toggleReaction,
+                                                        onDeleteMessage = chatViewModel::deleteMessage,
+                                                        onBlockSender = { targetUid ->
+                                                            phase2ViewModel.blockUser(profile.uid, targetUid)
+                                                        },
+                                                        onReportMessage = { targetUid, reason ->
+                                                            phase2ViewModel.submitReport(profile.uid, "PERSON", targetUid, reason)
+                                                        }
+                                                    )
+                                                }
+                                            }
+
                                             null -> when (currentTab) {
                                                 HomeTab.TODAY -> TodayScreen(
                                                     userProfile = profile,
@@ -1125,7 +1199,16 @@ private fun SprintCircleAppRoot(
                                                     onDeclineDirectInvite = { inv -> phase2ViewModel.declineDirectInvite(profile.uid, inv.id) },
                                                     onOpenFindPeople = { showFindPeopleDialog = true },
                                                     onOpenDiscoverCircles = { showDiscoverDialog = true },
-                                                    onOpenCircleDiscoverySettings = { c -> discoverySettingsCircle = c }
+                                                    onOpenCircleDiscoverySettings = { c -> discoverySettingsCircle = c },
+                                                    unreadChatCircleIds = chatState.unreadCircleIds,
+                                                    onOpenCircleChat = { c ->
+                                                        chatViewModel.openChat(c)
+                                                        activeSecondary = SecondaryScreen.CIRCLE_CHAT
+                                                    },
+                                                    onOpenChatInbox = {
+                                                        chatViewModel.refreshUnreadStates(state.circles.map { it.id })
+                                                        showChatInboxDialog = true
+                                                    }
                                                 )
 
                                                 HomeTab.PROFILE -> SettingsScreen(
@@ -1169,6 +1252,8 @@ private fun SprintCircleAppRoot(
                                                     onUpdateScreenTimeGrant = extViewModel::updateScreenTimeGrant,
                                                     onUpdateDailyReminder = viewModel::updateDailyReminder,
                                                     onUpdatePeerCompletionAlerts = viewModel::updatePeerCompletionAlerts,
+                                                    chatNotificationsEnabled = chatState.meta.notificationsEnabled,
+                                                    onToggleChatNotifications = chatViewModel::setNotificationsEnabled,
                                                     onSetThemeMode = viewModel::setThemeMode,
                                                     onSetAccentStyle = viewModel::setAccentStyle,
                                                     onImportPdf = openPdfPicker,
@@ -1191,6 +1276,19 @@ private fun SprintCircleAppRoot(
                                     // Floating busy overlay when AI is reading a file or prompt
                                     if (state.pdfImporting) {
                                         AiParsingOverlay(label = state.aiParsingLabel)
+                                    }
+
+                                    if (showChatInboxDialog) {
+                                        com.example.ui.chat.ChatInboxDialog(
+                                            circles = state.circles,
+                                            unreadCircleIds = chatState.unreadCircleIds,
+                                            mutedCircleIds = chatState.meta.mutedCircleIds,
+                                            onDismiss = { showChatInboxDialog = false },
+                                            onOpenCircleChat = { c ->
+                                                chatViewModel.openChat(c)
+                                                activeSecondary = SecondaryScreen.CIRCLE_CHAT
+                                            }
+                                        )
                                     }
 
                                     if (showFindPeopleDialog) {
