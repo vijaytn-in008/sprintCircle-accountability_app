@@ -19,6 +19,9 @@ All data isolation, role boundaries, invite limits, **mutual selective sharing**
 | `users/{uid}/blocks/{otherUid}` | **Owner only** (`get`, `list`, `delete`) — blocked users cannot invite, message, or view public profile | Owner only | Denied | Owner only |
 | `users/{uid}/circleInvites/{circleId}_{fromUid}` | **Recipient or Sender** (`get`, `list`) | Circle Owner/Admin only (if not blocked either way, ≤ 8d expiry) | Denied | Recipient or Sender |
 | `circles/{cid}/published/{ownerUid}/identity/current` | **Same-circle members** — encrypted with `circleKey` (`enc`) | `ownerUid` only | `ownerUid` only | `ownerUid` or Owner/Admin |
+| `circles/{cid}/messages/{msgId}` | **Current circle members** (`get`, `list`) — encrypted with `circleKey` (`enc`); top-level fields hold only opaque metadata (`senderUid`, `type`, `replyToId`, `reactions` map `uid -> emoji`, `deleted`, `deletedByRole`, `createdAt`, `updatedAt`, `expireAt` 30d) | Circle member (`senderUid == auth.uid`, `enc <= 6000` bytes) | **Reaction**: any member mutates ONLY their own `reactions[auth.uid]` cheer emoji. **Tombstone delete**: sender (`SENDER`) or Owner/Admin (`ADMIN`) sets `deleted: true, enc: ""`. No content edits allowed. | Sender, Owner/Admin, or any member pruning expired (`expireAt <= request.time`) docs |
+| `circles/{cid}/chatState/meta` | **Current circle members** (`get`, `list`) — lightweight unread marker (`lastMessageAt`, `lastSenderUid`, `updatedAt`; zero message text) | Circle member (`lastSenderUid == auth.uid`) | Circle member (`lastSenderUid == auth.uid`) | Owner/Admin |
+| `users/{uid}/chatMeta/index` | **Owner only** (`get`, `list`, `delete`) — single small index doc (`lastReadAtMs`, `mutedCircleIds`, `notificationsEnabled`) | Owner only | Owner only | Owner only |
 | `handles/{handleLower}` | Signed-in `get` (exact lookup). **`list` allowed ONLY when `searchable == true`** (`PRIVATE` users never listable) | Owner only (`3–20` `[a-z0-9_]`) | Owner only | Owner only |
 | `publicProfiles/{uid}` | Signed-in `get` ONLY if not blocked either way; `list` denied. **Plaintext (NOT E2EE)** — contains ONLY fields explicitly set to `EVERYONE` (never `ifContinueText` or checkpoints) | Owner only | Owner only | Owner only |
 | `circleDirectory/{cid}` | Signed-in `get`, `list` — `name`, `description` (≤ 200), up to 3 `categories`, `joinMode`, approx `memberCount`, timestamps (never members/habits/enc) | Circle Owner/Admin only | Circle Owner/Admin only | Circle Owner/Admin only |
@@ -90,4 +93,16 @@ All data isolation, role boundaries, invite limits, **mutual selective sharing**
    - **Firestore Rules** isolate private paths to `uid`, block outsiders, and enforce mutual/selective & consent rules across circle subcollections.
    - **Client E2EE + Sanitization** strips private habits, masked titles, and busy-only titles *before* encrypting under `circleKey`, and stores only opaque structural placeholders (`"•"`, `"1970-01-01"`, `0`, `[]`) in top-level Firestore query fields.
    - **Gemini AI Input Note**: When the user explicitly invokes Gemini file import or voice/text habit creation, only the selected document/prompt is sent to Firebase AI Logic (`Firebase.ai`) over HTTPS + App Check to parse habit drafts; stored records remain E2EE.
+
+---
+
+## Circle Chat Privacy, Metadata & Key-Rotation Gaps (Phase 3)
+
+- **Metadata Visible to Firestore:** Message text, preset metadata (`templateId`), reply previews, and share payloads are AES-256-GCM encrypted under `circleKey` (`enc`). However, `senderUid`, `type` (`TEXT`/`NUDGE`/`QUESTION`/`CHEER`/`SHARE`), `replyToId`, `reactions` (`uid -> emoji`), `deleted`, `deletedByRole`, `createdAt`, `updatedAt`, and `expireAt` are stored in plaintext at the document top level for rule enforcement, ordering, and 30-day expiry.
+- **No Push Without Cloud Functions (Spark Plan):** Instant push while the app is closed is not available without Cloud Functions. While the app is open, a real-time listener is attached **only to the currently open chat**. When closed/backgrounded, a `WorkManager` job runs roughly every 15 minutes and posts a generic `"New messages in <circle name>"` notification with zero message content.
+- **Documented Key-Rotation Gaps (crypto core intentionally unchanged in Phase 3):**
+  1. **Self-leave (`leaveCircle`)** does not rotate `circleKey`; a member who voluntarily leaves retains the old key locally (though `firestore.rules` blocks them from reading future messages).
+  2. **Single-version local key slot:** After `removeMember` calls `rotateCircleKey`, `VaultKeyManager` stores only the newest `circleKey` version per circle. Older messages encrypted under a previous key version render safely as `"Encrypted with an earlier circle key"` instead of failing.
+  3. **Offline/missing public key during rotation:** Remaining members who have not yet published an `e2eePublicKey` miss the rotated envelope until another member re-syncs envelopes.
+- **30-Day Retention & TTL:** Every chat message sets `expireAt` to `createdAt + 30 days`. Clients best-effort prune expired docs (`.limit(20)`) when opening a chat. If a Firestore TTL policy is enabled on the database, target collection group `messages`, field `expireAt`.
 
