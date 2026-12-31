@@ -322,6 +322,51 @@ service cloud.firestore {
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidChatEmoji(emoji) {
+      return emoji is string && (
+        emoji == '🔥' || emoji == '👏' || emoji == '🎉' ||
+        emoji == '💪' || emoji == '✨' || emoji == '❤️'
+      );
+    }
+
+    function isValidChatMessageType(t) {
+      return t == 'TEXT' || t == 'NUDGE' || t == 'QUESTION' || t == 'CHEER' || t == 'SHARE';
+    }
+
+    function isValidChatMessage(data, cid) {
+      return data.keys().hasAll(['circleId', 'senderUid', 'type', 'enc', 'replyToId', 'reactions', 'deleted', 'deletedByRole', 'createdAt', 'updatedAt', 'expireAt']) &&
+        data.keys().hasOnly(['circleId', 'senderUid', 'type', 'enc', 'replyToId', 'reactions', 'deleted', 'deletedByRole', 'createdAt', 'updatedAt', 'expireAt']) &&
+        data.circleId == cid &&
+        isValidId(data.senderUid) &&
+        isValidChatMessageType(data.type) &&
+        data.enc is string && data.enc.size() <= 6000 &&
+        (data.deleted == true ? data.enc == '' : data.enc.size() >= 10) &&
+        data.replyToId is string && data.replyToId.size() <= 80 &&
+        data.reactions is map && data.reactions.size() <= 50 &&
+        data.deleted is bool &&
+        (data.deletedByRole == '' || data.deletedByRole == 'SENDER' || data.deletedByRole == 'ADMIN') &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time &&
+        data.expireAt is timestamp && data.expireAt <= request.time + duration.value(31, 'd');
+    }
+
+    function isValidChatMeta(data) {
+      return data.keys().hasAll(['lastReadAtMs', 'mutedCircleIds', 'notificationsEnabled', 'updatedAt']) &&
+        data.keys().hasOnly(['lastReadAtMs', 'mutedCircleIds', 'notificationsEnabled', 'updatedAt']) &&
+        data.lastReadAtMs is map && data.lastReadAtMs.size() <= 50 &&
+        data.mutedCircleIds is list && data.mutedCircleIds.size() <= 50 &&
+        data.notificationsEnabled is bool &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatState(data) {
+      return data.keys().hasAll(['lastMessageAt', 'lastSenderUid', 'updatedAt']) &&
+        data.keys().hasOnly(['lastMessageAt', 'lastSenderUid', 'updatedAt']) &&
+        data.lastMessageAt is timestamp && data.lastMessageAt <= request.time &&
+        isValidId(data.lastSenderUid) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidKeyEnvelope(data, recipientUid) {
       return data.keys().hasAll(['recipientUid', 'senderUid', 'senderPublicKey', 'encryptedCircleKey', 'version', 'updatedAt']) &&
         data.keys().hasOnly(['recipientUid', 'senderUid', 'senderPublicKey', 'encryptedCircleKey', 'version', 'updatedAt']) &&
@@ -802,6 +847,13 @@ service cloud.firestore {
           (request.auth.uid == uid || existing().fromUid == request.auth.uid);
       }
 
+      // Phase 3: Per-user single chat index document (owner-only)
+      match /chatMeta/{docId} {
+        allow get, list, delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create, update: if isSignedIn() && isValidId(uid) && docId == 'index' &&
+          request.auth.uid == uid && isValidChatMeta(incoming());
+      }
+
       // Personal Sprints, Habits & Days
       match /sprints/{sid} {
         allow get, list: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
@@ -1139,6 +1191,72 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(cid) && isValidId(todoId) &&
           isCircleMember(cid, request.auth.uid) &&
           (request.auth.uid == existing().createdBy || isCircleAdminOrOwner(cid));
+      }
+
+      // --- 3B-3a. PHASE 3: CIRCLE GROUP CHAT (E2EE with circleKey) ---
+      match /messages/{msgId} {
+        allow get, list: if isSignedIn() && isValidId(cid) &&
+          isCircleMember(cid, request.auth.uid);
+
+        allow create: if isSignedIn() && isValidId(cid) && isValidId(msgId) &&
+          isCircleMember(cid, request.auth.uid) &&
+          isValidChatMessage(incoming(), cid) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().deleted == false &&
+          incoming().deletedByRole == '' &&
+          incoming().reactions.size() == 0 &&
+          incoming().expireAt > request.time;
+
+        allow update: if isSignedIn() && isValidId(cid) && isValidId(msgId) &&
+          isCircleMember(cid, request.auth.uid) &&
+          isValidChatMessage(incoming(), cid) &&
+          incoming().circleId == existing().circleId &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().type == existing().type &&
+          incoming().replyToId == existing().replyToId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().expireAt == existing().expireAt &&
+          (
+            // Case 1: Reaction update strictly as myself
+            (
+              existing().deleted == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
+              incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]) &&
+              (
+                !(request.auth.uid in incoming().reactions) ||
+                isValidChatEmoji(incoming().reactions[request.auth.uid])
+              )
+            ) ||
+            // Case 2: Tombstone delete by sender or circle owner/admin
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['deleted', 'deletedByRole', 'enc', 'updatedAt']) &&
+              incoming().deleted == true &&
+              incoming().enc == '' &&
+              (
+                (request.auth.uid == existing().senderUid && incoming().deletedByRole == 'SENDER') ||
+                (isCircleAdminOrOwner(cid) && incoming().deletedByRole == 'ADMIN')
+              )
+            )
+          );
+
+        // Hard delete allowed for sender, owner/admin, or client pruning expired messages
+        allow delete: if isSignedIn() && isValidId(cid) && isValidId(msgId) &&
+          isCircleMember(cid, request.auth.uid) &&
+          (
+            request.auth.uid == existing().senderUid ||
+            isCircleAdminOrOwner(cid) ||
+            existing().expireAt <= request.time
+          );
+      }
+
+      // Lightweight unread marker metadata (zero message text)
+      match /chatState/{docId} {
+        allow get, list: if isSignedIn() && isValidId(cid) && isCircleMember(cid, request.auth.uid);
+        allow create, update: if isSignedIn() && isValidId(cid) && docId == 'meta' &&
+          isCircleMember(cid, request.auth.uid) &&
+          isValidChatState(incoming()) &&
+          incoming().lastSenderUid == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(cid) && isCircleAdminOrOwner(cid);
       }
 
       // --- 3B-3b. PARTNER PRESET NUDGES & QUICK Q&A INTERACTIONS (E2EE) ---

@@ -1231,3 +1231,121 @@ test("Phase 2: handles, PRIVATE un-listable, blocks, direct invites, circleDirec
   );
 });
 
+test("Phase 3: circle chat messages, reactions, tombstones, impersonation, oversize & admin removal", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = pastTime();
+    await db.collection("circles").doc(CIRCLE_1).set({
+      name: "Chat Crew",
+      ownerUid: USER_A,
+      adminUids: [USER_A],
+      memberUids: [USER_A, USER_B],
+      requireApproval: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("circles").doc(CIRCLE_1).collection("members").doc(USER_A).set(
+      memberDoc(USER_A, "OWNER")
+    );
+    await db.collection("circles").doc(CIRCLE_1).collection("members").doc(USER_B).set(
+      memberDoc(USER_B, "MEMBER")
+    );
+  });
+
+  const dbA = testEnv.authenticatedContext(USER_A).firestore();
+  const dbB = testEnv.authenticatedContext(USER_B).firestore();
+  const dbC = testEnv.authenticatedContext(USER_C).firestore(); // non-member
+  const now = pastTime();
+  const exp30d = futureTime(30);
+
+  const msgsA = dbA.collection("circles").doc(CIRCLE_1).collection("messages");
+  const msgsB = dbB.collection("circles").doc(CIRCLE_1).collection("messages");
+  const msgsC = dbC.collection("circles").doc(CIRCLE_1).collection("messages");
+
+  const validMsg = (sender, overrides = {}) => ({
+    circleId: CIRCLE_1,
+    senderUid: sender,
+    type: "TEXT",
+    enc: "e2ee:v1:dGVzdA==:Y2hhdG1zZw==",
+    replyToId: "",
+    reactions: {},
+    deleted: false,
+    deletedByRole: "",
+    createdAt: now,
+    updatedAt: now,
+    expireAt: exp30d,
+    ...overrides,
+  });
+
+  // Member B sends valid message & updates chatState
+  await assertSucceeds(msgsB.doc("msg_1").set(validMsg(USER_B)));
+  await assertSucceeds(
+    dbB.collection("circles").doc(CIRCLE_1).collection("chatState").doc("meta").set({
+      lastMessageAt: now, lastSenderUid: USER_B, updatedAt: now,
+    })
+  );
+  // Both members can read
+  await assertSucceeds(msgsA.doc("msg_1").get());
+  await assertSucceeds(msgsB.get());
+
+  // Non-member C cannot read or write
+  await assertFails(msgsC.doc("msg_1").get());
+  await assertFails(msgsC.doc("msg_x").set(validMsg(USER_C)));
+  await assertFails(dbC.collection("circles").doc(CIRCLE_1).collection("chatState").doc("meta").get());
+
+  // Impersonation denied
+  await assertFails(msgsB.doc("msg_imp").set(validMsg(USER_A)));
+
+  // Oversize enc denied (> 6000 bytes)
+  await assertFails(msgsB.doc("msg_big").set(validMsg(USER_B, { enc: "e2ee:v1:" + "a".repeat(6005) })));
+
+  // Plaintext extra field denied
+  await assertFails(msgsB.doc("msg_plain").set({ ...validMsg(USER_B), text: "hello" }));
+
+  // Reactions: A reacts as A -> succeeds; A reacts as B -> fails; invalid emoji -> fails
+  await assertSucceeds(
+    msgsA.doc("msg_1").update({ reactions: { [USER_A]: "🔥" }, updatedAt: now })
+  );
+  await assertFails(
+    msgsA.doc("msg_1").update({ reactions: { [USER_A]: "🔥", [USER_B]: "👏" }, updatedAt: now })
+  );
+  await assertFails(
+    msgsB.doc("msg_1").update({ reactions: { [USER_A]: "🔥", [USER_B]: "💩" }, updatedAt: now })
+  );
+
+  // Editing another member's message content denied
+  await assertFails(
+    msgsA.doc("msg_1").update({ enc: "e2ee:v1:dGVzdA==:ZWRpdGVk", updatedAt: now })
+  );
+
+  // Non-admin B cannot tombstone A's message
+  await assertSucceeds(msgsA.doc("msg_a").set(validMsg(USER_A)));
+  await assertFails(
+    msgsB.doc("msg_a").update({ deleted: true, deletedByRole: "ADMIN", enc: "", updatedAt: now })
+  );
+
+  // Sender B can tombstone own message
+  await assertSucceeds(
+    msgsB.doc("msg_1").update({ deleted: true, deletedByRole: "SENDER", enc: "", updatedAt: now })
+  );
+
+  // Owner A can tombstone B's message
+  await assertSucceeds(msgsB.doc("msg_2").set(validMsg(USER_B)));
+  await assertSucceeds(
+    msgsA.doc("msg_2").update({ deleted: true, deletedByRole: "ADMIN", enc: "", updatedAt: now })
+  );
+
+  // Owner-only chatMeta index
+  await assertSucceeds(
+    dbA.collection("users").doc(USER_A).collection("chatMeta").doc("index").set({
+      lastReadAtMs: { [CIRCLE_1]: 1700000000000 },
+      mutedCircleIds: [],
+      notificationsEnabled: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    dbB.collection("users").doc(USER_A).collection("chatMeta").doc("index").get()
+  );
+});
+
