@@ -390,24 +390,125 @@ class Phase2Repository(
         description: String,
         categories: List<String>,
         joinMode: CircleJoinMode,
-        memberCount: Int
+        memberCount: Int,
+        activeMembersCount: Int = 0,
+        sprintWindow: String = "",
+        avgStreakDays: Int = 0
     ) {
         val ref = db.collection("circleDirectory").document(circleId)
         if (!listed) {
             runCatching { ref.delete().await() }
             return
         }
-        ref.set(
-            mapOf(
-                "name" to name.trim().take(60),
-                "description" to description.trim().take(200),
-                "categories" to categories.distinct().take(3),
-                "joinMode" to joinMode.name,
-                "memberCount" to memberCount.coerceIn(1, 50),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "lastActiveAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
+        val payload = mutableMapOf<String, Any>(
+            "name" to name.trim().take(60),
+            "description" to description.trim().take(200),
+            "categories" to categories.distinct().take(3),
+            "joinMode" to joinMode.name,
+            "memberCount" to memberCount.coerceIn(1, 50),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "lastActiveAt" to FieldValue.serverTimestamp()
+        )
+        if (activeMembersCount > 0) payload["activeMembersCount"] = activeMembersCount.coerceIn(0, 50)
+        if (sprintWindow.isNotBlank()) payload["sprintWindow"] = sprintWindow.trim().take(40)
+        if (avgStreakDays > 0) payload["avgStreakDays"] = avgStreakDays.coerceIn(0, 5000)
+        ref.set(payload).await()
+    }
+
+    suspend fun fetchCircleDirectoryEntry(circleId: String): CircleDirectoryEntry? =
+        runCatching {
+            val snap = db.collection("circleDirectory").document(circleId).get().await()
+            if (!snap.exists()) null
+            else snap.toObject(CircleDirectoryEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }.getOrNull()
+
+    // =========================================================================
+    // PHASE 4: FRIENDS LIST & MESSAGE REQUESTS
+    // =========================================================================
+
+    fun observeFriends(uid: String): Flow<List<com.example.data.model.FriendEntry>> = callbackFlow {
+        val reg = db.collection("users").document(uid).collection("friends")
+            .limit(100)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull {
+                    it.toObject(com.example.data.model.FriendEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun addFriend(
+        myUid: String,
+        friendUid: String,
+        displayName: String,
+        handle: String,
+        avatarColor: String
+    ) {
+        if (myUid == friendUid) return
+        db.collection("users").document(myUid).collection("friends").document(friendUid)
+            .set(
+                mapOf(
+                    "friendUid" to friendUid,
+                    "displayName" to displayName.trim().ifBlank { "Member" }.take(60),
+                    "handle" to handle.trim().take(20),
+                    "avatarColor" to avatarColor.ifBlank { "#FF2E88" },
+                    "addedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+    }
+
+    suspend fun removeFriend(myUid: String, friendUid: String) {
+        db.collection("users").document(myUid).collection("friends").document(friendUid)
+            .delete().await()
+    }
+
+    fun observeMessageRequests(uid: String): Flow<List<com.example.data.model.MessageRequest>> = callbackFlow {
+        val reg = db.collection("users").document(uid).collection("messageRequests")
+            .limit(30)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull {
+                    it.toObject(com.example.data.model.MessageRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }.orEmpty().filter { it.status == "PENDING" }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }
+
+    suspend fun sendMessageRequest(
+        toUid: String,
+        fromUid: String,
+        fromName: String,
+        fromHandle: String,
+        message: String
+    ) {
+        val cleanMsg = message.trim().take(280)
+        if (cleanMsg.isEmpty() || toUid == fromUid) return
+        db.collection("users").document(toUid).collection("messageRequests").document(fromUid)
+            .set(
+                mapOf(
+                    "fromUid" to fromUid,
+                    "fromName" to fromName.trim().ifBlank { "Member" }.take(60),
+                    "fromHandle" to fromHandle.trim().take(20),
+                    "message" to cleanMsg,
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+    }
+
+    suspend fun respondMessageRequest(myUid: String, fromUid: String, accept: Boolean) {
+        db.collection("users").document(myUid).collection("messageRequests").document(fromUid)
+            .update("status", if (accept) "ACCEPTED" else "DECLINED")
+            .await()
     }
 
     suspend fun fetchCircleDirectoryPage(

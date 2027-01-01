@@ -34,6 +34,9 @@ data class Phase2UiState(
     val searchResults: List<HandleRecord> = emptyList(),
     val exactLookupResult: HandleRecord? = null,
     val exactLookupPublicProfile: PublicProfile? = null,
+    val friends: List<com.example.data.model.FriendEntry> = emptyList(),
+    val messageRequests: List<com.example.data.model.MessageRequest> = emptyList(),
+    val currentDirectoryEntry: CircleDirectoryEntry? = null,
     val message: String? = null,
     val busy: Boolean = false
 )
@@ -73,6 +76,16 @@ class Phase2ViewModel(application: Application) : AndroidViewModel(application) 
             launch {
                 repo.observeIncomingCircleInvites(uid).collect { list ->
                     _uiState.update { it.copy(incomingInvites = list) }
+                }
+            }
+            launch {
+                repo.observeFriends(uid).collect { list ->
+                    _uiState.update { it.copy(friends = list) }
+                }
+            }
+            launch {
+                repo.observeMessageRequests(uid).collect { list ->
+                    _uiState.update { it.copy(messageRequests = list) }
                 }
             }
         }
@@ -216,18 +229,69 @@ class Phase2ViewModel(application: Application) : AndroidViewModel(application) 
         description: String,
         categories: List<String>,
         joinMode: CircleJoinMode,
-        memberCount: Int
+        memberCount: Int,
+        activeMembersCount: Int = 0,
+        sprintWindow: String = "",
+        avgStreakDays: Int = 0
     ) {
         viewModelScope.launch {
             runCatching {
-                repo.publishCircleDirectory(circleId, listed, name, description, categories, joinMode, memberCount)
+                repo.publishCircleDirectory(
+                    circleId, listed, name, description, categories, joinMode, memberCount,
+                    activeMembersCount, sprintWindow, avgStreakDays
+                )
             }.onSuccess {
                 _uiState.update {
-                    it.copy(message = if (listed) "Circle listed in Discover." else "Circle removed from Discover.")
+                    it.copy(
+                        currentDirectoryEntry = null,
+                        message = if (listed) "Circle listed in Discover." else "Circle removed from Discover."
+                    )
                 }
+                loadDirectoryFirstPage()
             }.onFailure { err ->
                 _uiState.update { it.copy(message = err.message ?: "Couldn't update discovery settings.") }
             }
+        }
+    }
+
+    fun loadCircleDirectoryEntry(circleId: String) {
+        viewModelScope.launch {
+            val entry = repo.fetchCircleDirectoryEntry(circleId)
+            _uiState.update { it.copy(currentDirectoryEntry = entry) }
+        }
+    }
+
+    fun addFriend(myUid: String, friendUid: String, displayName: String, handle: String, avatarColor: String) {
+        viewModelScope.launch {
+            runCatching { repo.addFriend(myUid, friendUid, displayName, handle, avatarColor) }
+                .onSuccess { _uiState.update { it.copy(message = "Added $displayName to friends.") } }
+                .onFailure { _uiState.update { it.copy(message = "Couldn't add friend.") } }
+        }
+    }
+
+    fun removeFriend(myUid: String, friendUid: String) {
+        viewModelScope.launch {
+            runCatching { repo.removeFriend(myUid, friendUid) }
+                .onSuccess { _uiState.update { it.copy(message = "Removed from friends.") } }
+        }
+    }
+
+    fun sendMessageRequest(toUid: String, fromUid: String, fromName: String, fromHandle: String, message: String) {
+        viewModelScope.launch {
+            runCatching { repo.sendMessageRequest(toUid, fromUid, fromName, fromHandle, message) }
+                .onSuccess { _uiState.update { it.copy(message = "Message request sent.") } }
+                .onFailure { err -> _uiState.update { it.copy(message = err.message ?: "Couldn't send request.") } }
+        }
+    }
+
+    fun respondMessageRequest(myUid: String, fromUid: String, accept: Boolean) {
+        viewModelScope.launch {
+            runCatching { repo.respondMessageRequest(myUid, fromUid, accept) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(message = if (accept) "Message request accepted." else "Message request declined.")
+                    }
+                }
         }
     }
 

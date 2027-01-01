@@ -205,80 +205,126 @@ fun FindPeopleDialog(
     exactPublicProfile: PublicProfile?,
     searchResults: List<HandleRecord>,
     blockedUids: Set<String>,
+    friends: List<com.example.data.model.FriendEntry> = emptyList(),
     onSearch: (String) -> Unit,
     onInvitePerson: (HandleRecord) -> Unit,
+    onToggleFriend: (HandleRecord, isFriend: Boolean) -> Unit = { _, _ -> },
+    onSendMessageRequest: (toUid: String, name: String, handle: String, message: String) -> Unit = { _, _, _, _ -> },
     onToggleBlock: (uid: String, blocked: Boolean) -> Unit,
     onReportPerson: (uid: String, reason: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val tokens = LocalSprintTokens.current
     var query by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(0) } // 0 = Search, 1 = Friends
     var reportTargetUid by remember { mutableStateOf<String?>(null) }
+    var messageTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // uid, name, handle
+    var msgText by remember { mutableStateOf("") }
+    val friendUids = remember(friends) { friends.map { it.friendUid }.toSet() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (circleName != null) "Invite to $circleName" else "Find people") },
+        title = { Text(if (circleName != null) "Invite to $circleName" else "Find people & friends") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (myHandle.isBlank()) {
-                    Text(
-                        text = "Tip: Claim an optional @handle in Profile so friends can find you easily.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textSecondary
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = tab == 0, onClick = { tab = 0 }, label = { Text("Search", maxLines = 1, softWrap = false) })
+                    FilterChip(selected = tab == 1, onClick = { tab = 1 }, label = { Text("Friends (${friends.size})", maxLines = 1, softWrap = false) })
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = HandleValidator.normalize(it) },
-                        placeholder = { Text("Enter @handle or prefix") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { onSearch(query) }) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = tokens.accent)
+
+                if (tab == 1) {
+                    if (friends.isEmpty()) {
+                        Text(
+                            text = "No friends added yet. Search public accounts by @handle to add friends!",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.textSecondary
+                        )
+                    } else {
+                        friends.forEach { f ->
+                            val rec = HandleRecord(handle = f.handle, uid = f.friendUid, searchable = true, displayName = f.displayName, avatarColor = f.avatarColor)
+                            PersonRow(
+                                record = rec,
+                                subtitle = if (f.handle.isNotBlank()) "@${f.handle} · Friend" else "Friend",
+                                isBlocked = f.friendUid in blockedUids,
+                                canInvite = circleName != null,
+                                isFriend = true,
+                                onInvite = { onInvitePerson(rec) },
+                                onToggleFriend = { onToggleFriend(rec, true) },
+                                onMessage = { messageTarget = Triple(f.friendUid, f.displayName, f.handle) },
+                                onToggleBlock = { onToggleBlock(f.friendUid, f.friendUid in blockedUids) },
+                                onReport = { reportTargetUid = f.friendUid }
+                            )
+                        }
                     }
-                }
+                } else {
+                    if (myHandle.isBlank()) {
+                        Text(
+                            text = "Tip: Claim an optional @handle in Profile so friends can find you easily.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textSecondary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = HandleValidator.normalize(it) },
+                            placeholder = { Text("Enter public @handle") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { onSearch(query) }) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Search", tint = tokens.accent)
+                        }
+                    }
 
-                exactResult?.let { rec ->
-                    PersonRow(
-                        record = rec,
-                        subtitle = if (rec.searchable) {
-                            exactPublicProfile?.desiredStatement?.ifBlank { "Public account" } ?: "Public account"
-                        } else {
-                            "Private account · name & avatar only"
-                        },
-                        isBlocked = rec.uid in blockedUids,
-                        canInvite = circleName != null,
-                        onInvite = { onInvitePerson(rec) },
-                        onToggleBlock = { onToggleBlock(rec.uid, rec.uid in blockedUids) },
-                        onReport = { reportTargetUid = rec.uid }
-                    )
-                }
-
-                val extraMatches = searchResults.filter { it.uid != exactResult?.uid }
-                if (extraMatches.isNotEmpty()) {
-                    Text("Public matches", style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
-                    extraMatches.forEach { rec ->
+                    exactResult?.takeIf { it.searchable }?.let { rec ->
+                        val profSummary = buildString {
+                            val stmt = exactPublicProfile?.desiredStatement.orEmpty()
+                            if (stmt.isNotBlank()) append(stmt) else append("Public account")
+                            exactPublicProfile?.currentStreak?.let { if (it > 0) append(" · ${it}d streak") }
+                            exactPublicProfile?.overallRatePercent?.let { if (it > 0) append(" · ${it}%") }
+                        }
                         PersonRow(
                             record = rec,
-                            subtitle = "@${rec.handle} · Public",
+                            subtitle = profSummary,
                             isBlocked = rec.uid in blockedUids,
                             canInvite = circleName != null,
+                            isFriend = rec.uid in friendUids,
                             onInvite = { onInvitePerson(rec) },
+                            onToggleFriend = { onToggleFriend(rec, rec.uid in friendUids) },
+                            onMessage = { messageTarget = Triple(rec.uid, rec.displayName, rec.handle) },
                             onToggleBlock = { onToggleBlock(rec.uid, rec.uid in blockedUids) },
                             onReport = { reportTargetUid = rec.uid }
                         )
+                    }
+
+                    val extraMatches = searchResults.filter { it.uid != exactResult?.uid && it.searchable }
+                    if (extraMatches.isNotEmpty()) {
+                        Text("Public matches", style = MaterialTheme.typography.labelMedium, color = tokens.textSecondary)
+                        extraMatches.forEach { rec ->
+                            PersonRow(
+                                record = rec,
+                                subtitle = "@${rec.handle} · Public",
+                                isBlocked = rec.uid in blockedUids,
+                                canInvite = circleName != null,
+                                isFriend = rec.uid in friendUids,
+                                onInvite = { onInvitePerson(rec) },
+                                onToggleFriend = { onToggleFriend(rec, rec.uid in friendUids) },
+                                onMessage = { messageTarget = Triple(rec.uid, rec.displayName, rec.handle) },
+                                onToggleBlock = { onToggleBlock(rec.uid, rec.uid in blockedUids) },
+                                onReport = { reportTargetUid = rec.uid }
+                            )
+                        }
                     }
                 }
             }
@@ -287,6 +333,35 @@ fun FindPeopleDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+
+    messageTarget?.let { (uid, name, handle) ->
+        AlertDialog(
+            onDismissRequest = { messageTarget = null; msgText = "" },
+            title = { Text("Message $name") },
+            text = {
+                OutlinedTextField(
+                    value = msgText,
+                    onValueChange = { msgText = it.take(280) },
+                    label = { Text("Intro message request (up to 280 chars)") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = msgText.isNotBlank(),
+                    onClick = {
+                        onSendMessageRequest(uid, name, handle, msgText.trim())
+                        messageTarget = null
+                        msgText = ""
+                    }
+                ) { Text("Send") }
+            },
+            dismissButton = {
+                TextButton(onClick = { messageTarget = null; msgText = "" }) { Text("Cancel") }
+            }
+        )
+    }
 
     reportTargetUid?.let { uid ->
         ReportReasonDialog(
@@ -306,7 +381,10 @@ private fun PersonRow(
     subtitle: String,
     isBlocked: Boolean,
     canInvite: Boolean,
+    isFriend: Boolean = false,
     onInvite: () -> Unit,
+    onToggleFriend: () -> Unit = {},
+    onMessage: () -> Unit = {},
     onToggleBlock: () -> Unit,
     onReport: () -> Unit
 ) {
@@ -329,6 +407,16 @@ private fun PersonRow(
                 }
                 IconButton(onClick = onReport) {
                     Icon(Icons.Rounded.Flag, contentDescription = "Report", tint = tokens.textSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
+            if (!isBlocked) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = onToggleFriend, modifier = Modifier.weight(1f)) {
+                        Text(if (isFriend) "Unfriend" else "Add friend", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(onClick = onMessage, modifier = Modifier.weight(1f)) {
+                        Text("Message", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
             if (canInvite && !isBlocked) {
@@ -442,7 +530,16 @@ fun DiscoverCirclesDialog(
                                 if (entry.description.isNotBlank()) {
                                     Text(entry.description, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
                                 }
-                                Text("~${entry.memberCount} members", style = MaterialTheme.typography.labelSmall, color = tokens.textSecondary)
+                                Text(
+                    buildString {
+                        append("~${entry.memberCount} members")
+                        if (entry.activeMembersCount > 0) append(" · ${entry.activeMembersCount} active")
+                        if (entry.avgStreakDays > 0) append(" · ${entry.avgStreakDays}d avg streak")
+                        if (entry.sprintWindow.isNotBlank()) append(" · ${entry.sprintWindow}")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textSecondary
+                )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Button(
                                         onClick = {
@@ -522,10 +619,10 @@ fun CircleDiscoverySettingsDialog(
     onDismiss: () -> Unit,
     onSave: (listed: Boolean, mode: CircleJoinMode, description: String, categories: List<String>) -> Unit
 ) {
-    var listed by remember { mutableStateOf(initialListed) }
-    var mode by remember { mutableStateOf(initialMode) }
-    var description by remember { mutableStateOf(initialDescription) }
-    val selectedCats = remember { mutableStateListOf<String>().apply { addAll(initialCategories) } }
+    var listed by remember(initialListed) { mutableStateOf(initialListed) }
+    var mode by remember(initialMode) { mutableStateOf(initialMode) }
+    var description by remember(initialDescription) { mutableStateOf(initialDescription) }
+    val selectedCats = remember(initialCategories) { mutableStateListOf<String>().apply { addAll(initialCategories) } }
     var confirmOpenWarn by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -543,6 +640,11 @@ fun CircleDiscoverySettingsDialog(
                 ) {
                     Text("List in Discover", style = MaterialTheme.typography.labelLarge)
                     Switch(checked = listed, onCheckedChange = { listed = it })
+                }
+                if (initialListed) {
+                    TextButton(onClick = { onSave(false, mode, "", emptyList()) }) {
+                        Text("Unlist from Discover now", color = LocalSprintTokens.current.danger)
+                    }
                 }
                 if (listed) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

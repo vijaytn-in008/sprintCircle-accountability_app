@@ -770,6 +770,9 @@ fun ChatInboxDialog(
     circles: List<Circle>,
     unreadCircleIds: Set<String>,
     mutedCircleIds: Set<String>,
+    messageRequests: List<com.example.data.model.MessageRequest> = emptyList(),
+    onRespondRequest: (fromUid: String, accept: Boolean) -> Unit = { _, _ -> },
+    onBlockRequestSender: (fromUid: String) -> Unit = {},
     onDismiss: () -> Unit,
     onOpenCircleChat: (Circle) -> Unit
 ) {
@@ -815,6 +818,40 @@ fun ChatInboxDialog(
                             }
                         }
                         SprintDivider()
+                    }
+                }
+            }
+            if (messageRequests.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Message requests (${messageRequests.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.textPrimary
+                    )
+                    messageRequests.forEach { req ->
+                        Surface(
+                            color = tokens.bgSecondary,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, tokens.divider),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "${req.fromName}${req.fromHandle.takeIf { it.isNotBlank() }?.let { " @$it" }.orEmpty()}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = tokens.textPrimary
+                                )
+                                Text(req.message, style = MaterialTheme.typography.bodySmall, color = tokens.textSecondary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = { onRespondRequest(req.fromUid, true) }) { Text("Accept", color = tokens.accent) }
+                                    TextButton(onClick = { onRespondRequest(req.fromUid, false) }) { Text("Decline") }
+                                    TextButton(onClick = { onBlockRequestSender(req.fromUid) }) { Text("Block", color = tokens.danger) }
+                                }
+                            }
+                        }
                     }
                 }
             }

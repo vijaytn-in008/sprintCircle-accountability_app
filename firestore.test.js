@@ -1140,8 +1140,11 @@ test("Phase 2: handles, PRIVATE un-listable, blocks, direct invites, circleDirec
       uid: USER_B, searchable: true, displayName: "Evil", avatarColor: "#000000"
     })
   );
-  // Exact lookup works for PRIVATE handle
-  await assertSucceeds(dbC.collection("handles").doc("bob_priv").get());
+  // PRIVATE handle is NOT discoverable even by exact lookup (only owner can read)
+  await assertFails(dbC.collection("handles").doc("bob_priv").get());
+  await assertSucceeds(dbB.collection("handles").doc("bob_priv").get());
+  // PUBLIC handle IS readable by exact lookup
+  await assertSucceeds(dbC.collection("handles").doc("alice_dev").get());
   // Listing only searchable==true succeeds; unfiltered list fails (PRIVATE never listable)
   await assertSucceeds(dbC.collection("handles").where("searchable", "==", true).get());
   await assertFails(dbC.collection("handles").get());
@@ -1346,6 +1349,43 @@ test("Phase 3: circle chat messages, reactions, tombstones, impersonation, overs
   );
   await assertFails(
     dbB.collection("users").doc(USER_A).collection("chatMeta").doc("index").get()
+  );
+});
+
+test("Phase 4: private friends list, message requests & block enforcement", async () => {
+  const dbA = testEnv.authenticatedContext(USER_A).firestore();
+  const dbB = testEnv.authenticatedContext(USER_B).firestore();
+  const dbC = testEnv.authenticatedContext(USER_C).firestore();
+  const now = pastTime();
+
+  // Friends list is strictly owner-only
+  await assertSucceeds(
+    dbA.collection("users").doc(USER_A).collection("friends").doc(USER_B).set({
+      friendUid: USER_B, displayName: "Bob", handle: "bob_pub", avatarColor: "#00B4D8", addedAt: now
+    })
+  );
+  await assertFails(dbB.collection("users").doc(USER_A).collection("friends").doc(USER_B).get());
+
+  // Message request from B to A works when unblocked
+  await assertSucceeds(
+    dbB.collection("users").doc(USER_A).collection("messageRequests").doc(USER_B).set({
+      fromUid: USER_B, fromName: "Bob", fromHandle: "bob_pub", message: "Hi! Want to sprint together?", status: "PENDING", createdAt: now
+    })
+  );
+  // Recipient A can accept
+  await assertSucceeds(
+    dbA.collection("users").doc(USER_A).collection("messageRequests").doc(USER_B).update({ status: "ACCEPTED" })
+  );
+  // When A blocks C, C cannot send a message request to A
+  await assertSucceeds(
+    dbA.collection("users").doc(USER_A).collection("blocks").doc(USER_C).set({
+      blockedUid: USER_C, blockedAt: now
+    })
+  );
+  await assertFails(
+    dbC.collection("users").doc(USER_A).collection("messageRequests").doc(USER_C).set({
+      fromUid: USER_C, fromName: "Carl", fromHandle: "carl_pub", message: "Blocked", status: "PENDING", createdAt: now
+    })
   );
 });
 

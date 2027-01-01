@@ -79,6 +79,10 @@ data class PublicProfile(
     val pillars: List<Map<String, String>> = emptyList(),
     val alignmentTrend: List<Int> = emptyList(),
     val pillarEvidenceSummary: String = "",
+    val currentStreak: Int? = null,
+    val sprintsCompleted: Int? = null,
+    val overallRatePercent: Int? = null,
+    val topCategories: List<String> = emptyList(),
     val updatedAt: Timestamp? = null
 )
 
@@ -187,6 +191,9 @@ data class CircleDirectoryEntry(
     val categories: List<String> = emptyList(),
     val joinMode: String = CircleJoinMode.INVITE_ONLY.name,
     val memberCount: Int = 1,
+    val activeMembersCount: Int = 0,
+    val sprintWindow: String = "",
+    val avgStreakDays: Int = 0,
     val createdAt: Timestamp? = null,
     val lastActiveAt: Timestamp? = null
 ) {
@@ -220,6 +227,27 @@ data class CircleDirectoryEntry(
         return true
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class FriendEntry(
+    @DocumentId val friendUid: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val avatarColor: String = "#FF2E88",
+    val addedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MessageRequest(
+    @DocumentId val fromUid: String = "",
+    val fromName: String = "",
+    val fromHandle: String = "",
+    val message: String = "",
+    val status: String = "PENDING", // PENDING | ACCEPTED | DECLINED
+    val createdAt: Timestamp? = null
+)
 
 data class IdentityAudienceSummary(
     val sectionLabel: String,

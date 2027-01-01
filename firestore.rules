@@ -270,6 +270,7 @@ service cloud.firestore {
           'currentStatement', 'patternTags',
           'desiredStatement', 'pillars',
           'alignmentTrend', 'pillarEvidenceSummary',
+          'currentStreak', 'sprintsCompleted', 'overallRatePercent', 'topCategories',
           'updatedAt'
         ]) &&
         (!('handle' in data) || data.handle == '' || isValidHandle(data.handle)) &&
@@ -281,6 +282,10 @@ service cloud.firestore {
         (!('pillars' in data) || (data.pillars is list && data.pillars.size() <= 25)) &&
         (!('alignmentTrend' in data) || (data.alignmentTrend is list && data.alignmentTrend.size() <= 12)) &&
         (!('pillarEvidenceSummary' in data) || (data.pillarEvidenceSummary is string && data.pillarEvidenceSummary.size() <= 300)) &&
+        (!('currentStreak' in data) || (data.currentStreak is int && data.currentStreak >= 0 && data.currentStreak <= 5000)) &&
+        (!('sprintsCompleted' in data) || (data.sprintsCompleted is int && data.sprintsCompleted >= 0 && data.sprintsCompleted <= 1000)) &&
+        (!('overallRatePercent' in data) || (data.overallRatePercent is int && data.overallRatePercent >= 0 && data.overallRatePercent <= 100)) &&
+        (!('topCategories' in data) || (data.topCategories is list && data.topCategories.size() <= 5)) &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -301,12 +306,15 @@ service cloud.firestore {
 
     function isValidCircleDirectory(data) {
       return data.keys().hasAll(['name', 'description', 'categories', 'joinMode', 'memberCount', 'createdAt', 'lastActiveAt']) &&
-        data.keys().hasOnly(['name', 'description', 'categories', 'joinMode', 'memberCount', 'createdAt', 'lastActiveAt']) &&
+        data.keys().hasOnly(['name', 'description', 'categories', 'joinMode', 'memberCount', 'activeMembersCount', 'sprintWindow', 'avgStreakDays', 'createdAt', 'lastActiveAt']) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
         data.description is string && data.description.size() <= 200 &&
         data.categories is list && data.categories.size() <= 3 &&
         (data.joinMode == 'OPEN' || data.joinMode == 'APPROVAL' || data.joinMode == 'INVITE_ONLY') &&
         data.memberCount is int && data.memberCount >= 1 && data.memberCount <= 50 &&
+        (!('activeMembersCount' in data) || (data.activeMembersCount is int && data.activeMembersCount >= 0 && data.activeMembersCount <= 50)) &&
+        (!('sprintWindow' in data) || (data.sprintWindow is string && data.sprintWindow.size() <= 40)) &&
+        (!('avgStreakDays' in data) || (data.avgStreakDays is int && data.avgStreakDays >= 0 && data.avgStreakDays <= 5000)) &&
         data.createdAt is timestamp &&
         data.lastActiveAt is timestamp;
     }
@@ -830,6 +838,36 @@ service cloud.firestore {
           incoming().blockedUid == otherUid;
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(uid) && isValidId(otherUid) && request.auth.uid == uid;
+      }
+
+      // Phase 4: Private friend list (owner-only)
+      match /friends/{friendUid} {
+        allow get, list, delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+        allow create, update: if isSignedIn() && isValidId(uid) && isValidId(friendUid) &&
+          request.auth.uid == uid && uid != friendUid &&
+          incoming().keys().hasAll(['friendUid', 'displayName', 'handle', 'avatarColor', 'addedAt']) &&
+          incoming().keys().hasOnly(['friendUid', 'displayName', 'handle', 'avatarColor', 'addedAt']) &&
+          incoming().friendUid == friendUid;
+      }
+
+      // Phase 4: Message requests from PUBLIC users (recipient/sender read & delete; sender creates if unblocked)
+      match /messageRequests/{fromUid} {
+        allow get, list: if isSignedIn() && isValidId(uid) &&
+          (request.auth.uid == uid || request.auth.uid == fromUid);
+        allow create: if isSignedIn() && isValidId(uid) && isValidId(fromUid) &&
+          request.auth.uid == fromUid && fromUid != uid &&
+          !isBlockedEitherWay(uid, request.auth.uid) &&
+          incoming().keys().hasAll(['fromUid', 'fromName', 'fromHandle', 'message', 'status', 'createdAt']) &&
+          incoming().keys().hasOnly(['fromUid', 'fromName', 'fromHandle', 'message', 'status', 'createdAt']) &&
+          incoming().fromUid == fromUid &&
+          incoming().message is string && incoming().message.size() >= 1 && incoming().message.size() <= 280 &&
+          incoming().status == 'PENDING' &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        allow update: if isSignedIn() && isValidId(uid) && request.auth.uid == uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+          (incoming().status == 'ACCEPTED' || incoming().status == 'DECLINED');
+        allow delete: if isSignedIn() && isValidId(uid) &&
+          (request.auth.uid == uid || request.auth.uid == fromUid);
       }
 
       // Phase 2: Direct circle invitations inbox (owner reads/declines; circle owner/admin sends if unblocked)
@@ -1496,9 +1534,11 @@ service cloud.firestore {
     // 5. PHASE 2: HANDLES, PUBLIC PROFILES, CIRCLE DIRECTORY & REPORTS
     // =========================================================================
 
-    // Unique handles: exact get allowed for signed-in; list allowed ONLY for searchable (PUBLIC) handles
+    // Unique handles: PRIVATE accounts are never discoverable (even by exact lookup);
+    // resource == null lets signed-in users check handle availability before claiming.
     match /handles/{handleLower} {
-      allow get: if isSignedIn() && isValidHandle(handleLower);
+      allow get: if isSignedIn() && isValidHandle(handleLower) &&
+        (resource == null || resource.data.searchable == true || resource.data.uid == request.auth.uid);
       allow list: if isSignedIn() && resource.data.searchable == true;
       allow create: if isSignedIn() && isValidHandle(handleLower) &&
         isValidHandleDoc(incoming()) && incoming().uid == request.auth.uid;

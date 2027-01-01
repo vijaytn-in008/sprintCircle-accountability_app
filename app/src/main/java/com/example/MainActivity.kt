@@ -1352,6 +1352,14 @@ private fun SprintCircleAppRoot(
                                             circles = state.circles,
                                             unreadCircleIds = chatState.unreadCircleIds,
                                             mutedCircleIds = chatState.meta.mutedCircleIds,
+                                            messageRequests = phase2State.messageRequests,
+                                            onRespondRequest = { fromUid, accept ->
+                                                phase2ViewModel.respondMessageRequest(profile.uid, fromUid, accept)
+                                            },
+                                            onBlockRequestSender = { fromUid ->
+                                                phase2ViewModel.blockUser(profile.uid, fromUid)
+                                                phase2ViewModel.respondMessageRequest(profile.uid, fromUid, false)
+                                            },
                                             onDismiss = { showChatInboxDialog = false },
                                             onOpenCircleChat = { c ->
                                                 chatViewModel.openChat(c)
@@ -1368,11 +1376,19 @@ private fun SprintCircleAppRoot(
                                             exactPublicProfile = phase2State.exactLookupPublicProfile,
                                             searchResults = phase2State.searchResults,
                                             blockedUids = phase2State.blockedUids,
+                                            friends = phase2State.friends,
                                             onSearch = phase2ViewModel::findPeople,
                                             onInvitePerson = { rec ->
                                                 val c = state.activeCircle ?: return@FindPeopleDialog
                                                 val code = state.activeCircleInvites.firstOrNull { it.isActive() }?.code.orEmpty()
                                                 phase2ViewModel.sendDirectInvite(c.id, c.name, profile.uid, profile.displayName, rec.uid, code)
+                                            },
+                                            onToggleFriend = { rec, isFriend ->
+                                                if (isFriend) phase2ViewModel.removeFriend(profile.uid, rec.uid)
+                                                else phase2ViewModel.addFriend(profile.uid, rec.uid, rec.displayName, rec.handle, rec.avatarColor)
+                                            },
+                                            onSendMessageRequest = { toUid, _, _, text ->
+                                                phase2ViewModel.sendMessageRequest(toUid, profile.uid, profile.displayName, profile.handle, text)
                                             },
                                             onToggleBlock = { targetUid, alreadyBlocked ->
                                                 if (alreadyBlocked) phase2ViewModel.unblockUser(profile.uid, targetUid)
@@ -1407,14 +1423,25 @@ private fun SprintCircleAppRoot(
                                     }
 
                                     discoverySettingsCircle?.let { targetCircle ->
+                                        LaunchedEffect(targetCircle.id) {
+                                            phase2ViewModel.loadCircleDirectoryEntry(targetCircle.id)
+                                        }
+                                        val existingDir = phase2State.currentDirectoryEntry?.takeIf { it.circleId == targetCircle.id }
                                         com.example.ui.visibility.CircleDiscoverySettingsDialog(
                                             circleName = targetCircle.name,
-                                            initialListed = false,
-                                            initialMode = com.example.data.model.CircleJoinMode.INVITE_ONLY,
-                                            initialDescription = "",
-                                            initialCategories = emptyList(),
+                                            initialListed = existingDir != null,
+                                            initialMode = existingDir?.mode() ?: com.example.data.model.CircleJoinMode.INVITE_ONLY,
+                                            initialDescription = existingDir?.description.orEmpty(),
+                                            initialCategories = existingDir?.categories.orEmpty(),
                                             onDismiss = { discoverySettingsCircle = null },
                                             onSave = { listed, mode, desc, cats ->
+                                                val activeSprint = state.activeSprint
+                                                val window = activeSprint?.let { "${it.startDate} – ${it.endDate}" }.orEmpty()
+                                                val members = state.membersByCircle[targetCircle.id].orEmpty()
+                                                val summaries = state.peerSummariesByCircle[targetCircle.id].orEmpty().values
+                                                val avgStreak = if (summaries.isNotEmpty()) {
+                                                    summaries.map { it.currentStreak }.average().toInt()
+                                                } else 0
                                                 phase2ViewModel.publishCircleDirectory(
                                                     circleId = targetCircle.id,
                                                     listed = listed,
@@ -1422,7 +1449,10 @@ private fun SprintCircleAppRoot(
                                                     description = desc,
                                                     categories = cats,
                                                     joinMode = mode,
-                                                    memberCount = targetCircle.memberUids.size.coerceAtLeast(1)
+                                                    memberCount = targetCircle.memberUids.size.coerceAtLeast(1),
+                                                    activeMembersCount = members.size.coerceAtLeast(targetCircle.memberUids.size),
+                                                    sprintWindow = window,
+                                                    avgStreakDays = avgStreak
                                                 )
                                                 discoverySettingsCircle = null
                                             }
