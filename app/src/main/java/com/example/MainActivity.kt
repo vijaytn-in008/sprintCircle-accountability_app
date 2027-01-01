@@ -187,6 +187,9 @@ private fun SprintCircleAppRoot(
     var showDiscoverDialog by rememberSaveable { mutableStateOf(false) }
     var showChatInboxDialog by rememberSaveable { mutableStateOf(false) }
     var showHelpBotDialog by rememberSaveable { mutableStateOf(false) }
+    var skippedItemsLog by remember {
+        mutableStateOf(com.example.ui.today.MissedItemsLogStore.read(context))
+    }
     var showWhatsNewDialog by remember {
         mutableStateOf(com.example.ui.settings.WhatsNewPrefs.shouldShow(context))
     }
@@ -1021,6 +1024,35 @@ private fun SprintCircleAppRoot(
                                                     onOpenHelpBot = { showHelpBotDialog = true },
                                                     onSetDayExcluded = { excluded, reason ->
                                                         viewModel.setDayExcluded(excluded, reason)
+                                                    },
+                                                    overdueTodos = extState.personalTodos.filter {
+                                                        !it.done && !it.dueDate.isNullOrBlank() && it.dueDate < SprintDateUtils.todayIso()
+                                                    },
+                                                    stalledGoals = extState.personalGoals.filter {
+                                                        it.progress < 100 && (it.progress == 0 || it.isInReminderWindow(SprintDateUtils.todayIso()))
+                                                    },
+                                                    skippedItemsLog = skippedItemsLog,
+                                                    onMarkOverdueTodoDone = { id ->
+                                                        extViewModel.togglePersonalTodo(id, true)
+                                                    },
+                                                    onSnoozeOverdueTodoTomorrow = { todo ->
+                                                        val tomorrow = java.time.LocalDate.now().plusDays(1).toString()
+                                                        extViewModel.updatePersonalTodo(
+                                                            todoId = todo.id,
+                                                            title = todo.title,
+                                                            dueDate = tomorrow,
+                                                            visibleToCircle = todo.visibleToCircle,
+                                                            category = todo.category,
+                                                            linkedGoalId = todo.linkedGoalId,
+                                                            repeatType = todo.repeatType,
+                                                            repeatDays = todo.repeatDays
+                                                        )
+                                                        viewModel.showMessage("Moved to tomorrow: ${todo.title}")
+                                                    },
+                                                    onSkipMissedWithReason = { id, kind, title, reason ->
+                                                        com.example.ui.today.MissedItemsLogStore.recordSkip(context, id, kind, title, reason)
+                                                        skippedItemsLog = com.example.ui.today.MissedItemsLogStore.read(context)
+                                                        viewModel.showMessage("Saved skip reason for $title")
                                                     }
                                                 )
 

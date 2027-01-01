@@ -153,8 +153,6 @@ fun CircleChatScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(tokens.bgPrimary)
-            .navigationBarsPadding()
-            .imePadding()
     ) {
         // Top bar
         Surface(
@@ -377,6 +375,7 @@ fun CircleChatScreen(
                         onValueChange = { if (it.length <= AppConfig.CHAT_MESSAGE_MAX_LENGTH) draftText = it },
                         placeholder = { Text("Message circle…", maxLines = 1) },
                         singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(
                             onSend = {

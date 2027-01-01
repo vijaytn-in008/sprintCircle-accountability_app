@@ -179,7 +179,13 @@ fun TodayScreen(
     onConvertNoteToGoal: (String) -> Unit = {},
     onConvertNoteToTask: (String) -> Unit = {},
     onOpenHelpBot: () -> Unit = {},
-    onSetDayExcluded: (excluded: Boolean, reason: String) -> Unit = { _, _ -> }
+    onSetDayExcluded: (excluded: Boolean, reason: String) -> Unit = { _, _ -> },
+    overdueTodos: List<com.example.data.model.PersonalTodo> = emptyList(),
+    stalledGoals: List<PersonalGoal> = emptyList(),
+    skippedItemsLog: List<SkippedItemRecord> = emptyList(),
+    onMarkOverdueTodoDone: (String) -> Unit = {},
+    onSnoozeOverdueTodoTomorrow: (com.example.data.model.PersonalTodo) -> Unit = {},
+    onSkipMissedWithReason: (itemId: String, kind: String, title: String, reason: String) -> Unit = { _, _, _, _ -> }
 ) {
     val tokens = LocalSprintTokens.current
     val todayIso = remember { SprintDateUtils.todayIso() }
@@ -545,6 +551,20 @@ fun TodayScreen(
                             }
                         }
                     }
+                }
+            }
+
+            if (overdueTodos.isNotEmpty() || stalledGoals.isNotEmpty() || skippedItemsLog.isNotEmpty()) {
+                item(key = "missed_items_nudge_card") {
+                    MissedItemsCard(
+                        overdueTodos = overdueTodos,
+                        stalledGoals = stalledGoals,
+                        skippedLog = skippedItemsLog,
+                        onMarkTodoDone = onMarkOverdueTodoDone,
+                        onSnoozeTodoTomorrow = onSnoozeOverdueTodoTomorrow,
+                        onSkipWithReason = onSkipMissedWithReason,
+                        onOpenGoals = onOpenGoals
+                    )
                 }
             }
 
