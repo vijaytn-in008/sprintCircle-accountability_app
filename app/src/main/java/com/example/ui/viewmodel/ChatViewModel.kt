@@ -52,14 +52,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var boundUid: String? = null
     private var metaJob: Job? = null
     private var openChatJob: Job? = null
+    private val chatStateJobs = mutableMapOf<String, Job>()
     private var oldestCursor: DocumentSnapshot? = null
     private var latestBlockedUids: Set<String> = emptySet()
+    private var latestCircleNames: Map<String, String> = emptyMap()
 
     fun syncUser(uid: String?, isGuest: Boolean, circles: List<Circle>, blockedUids: Set<String>) {
         latestBlockedUids = blockedUids
+        latestCircleNames = circles.associate { it.id to it.name }
         if (!AppConfig.ENABLE_CIRCLE_CHAT || isGuest || uid.isNullOrBlank()) {
             metaJob?.cancel()
             openChatJob?.cancel()
+            chatStateJobs.values.forEach { it.cancel() }
+            chatStateJobs.clear()
             boundUid = null
             oldestCursor = null
             ChatNotificationHelper.cancelPeriodicCheck(getApplication())
@@ -91,7 +96,39 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        refreshUnreadStates(circles.map { it.id })
+        // Attach lightweight chatState/meta listeners (1 tiny doc per circle, zero message text)
+        val activeIds = circles.map { it.id }.toSet()
+        chatStateJobs.keys.filter { it !in activeIds }.toList().forEach { staleId ->
+            chatStateJobs.remove(staleId)?.cancel()
+        }
+        activeIds.forEach { cid ->
+            if (cid !in chatStateJobs) {
+                chatStateJobs[cid] = viewModelScope.launch {
+                    repo.observeCircleChatState(cid).collect { state ->
+                        if (state == null) return@collect
+                        val curMeta = _uiState.value.meta
+                        val nextMap = _uiState.value.chatStates + (cid to state)
+                        val unread = ChatMath.unreadCircleIds(curMeta, nextMap.values, uid, latestBlockedUids)
+                        _uiState.update { st ->
+                            st.copy(chatStates = nextMap, unreadCircleIds = unread)
+                        }
+                        val isCurrentlyOpen = _uiState.value.openCircle?.id == cid
+                        if (!isCurrentlyOpen &&
+                            curMeta.notificationsEnabled &&
+                            cid !in curMeta.mutedCircleIds &&
+                            ChatMath.hasUnread(curMeta, state, uid, latestBlockedUids)
+                        ) {
+                            ChatNotificationHelper.postGenericNewMessagesNotification(
+                                context = getApplication(),
+                                circleId = cid,
+                                circleName = latestCircleNames[cid] ?: "your circle",
+                                lastMessageAtMs = state.lastMessageAtMs
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun refreshUnreadStates(circleIds: List<String>) {

@@ -126,6 +126,33 @@ class ChatRepository(
         }
     }
 
+    /**
+     * Lightweight real-time listener on a single circle's chatState/meta marker doc
+     * (zero message content). Used while the app is open so unread badges & local
+     * generic alerts fire immediately without waiting 15 min for WorkManager.
+     */
+    fun observeCircleChatState(circleId: String): Flow<CircleChatState?> = callbackFlow {
+        val reg = chatStateDoc(circleId).addSnapshotListener { snap, err ->
+            if (err != null) {
+                Log.w(TAG, "observeCircleChatState($circleId) error: ${err.message}")
+                return@addSnapshotListener
+            }
+            if (snap == null || !snap.exists()) {
+                trySend(null)
+                return@addSnapshotListener
+            }
+            trySend(
+                CircleChatState(
+                    circleId = circleId,
+                    lastMessageAtMs = snap.getTimestamp("lastMessageAt")?.toDate()?.time ?: 0L,
+                    lastSenderUid = snap.getString("lastSenderUid").orEmpty(),
+                    updatedAtMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                )
+            )
+        }
+        awaitClose { reg.remove() }
+    }
+
     private fun parseAndDecrypt(circleId: String, uid: String, doc: DocumentSnapshot): ChatMessage? {
         if (!doc.exists()) return null
         val reactionsRaw = doc.get("reactions") as? Map<*, *>

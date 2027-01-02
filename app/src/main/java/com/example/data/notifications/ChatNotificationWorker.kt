@@ -1,14 +1,20 @@
 package com.example.data.notifications
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -75,17 +81,30 @@ object ChatNotificationHelper {
     fun schedulePeriodicCheck(context: Context) {
         if (!AppConfig.ENABLE_CIRCLE_CHAT) return
         ensureChannel(context)
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
         val req = PeriodicWorkRequestBuilder<ChatNotificationWorker>(
             AppConfig.CHAT_POLL_INTERVAL_MINUTES,
             TimeUnit.MINUTES
-        ).build()
+        )
+            .setConstraints(constraints)
+            .build()
         runCatching {
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 req
             )
         }
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     fun cancelPeriodicCheck(context: Context) {
@@ -98,6 +117,7 @@ object ChatNotificationHelper {
         circleName: String,
         lastMessageAtMs: Long
     ) {
+        if (!hasNotificationPermission(context)) return
         ensureChannel(context)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val prev = prefs.getLong(KEY_NOTIFIED_PREFIX + circleId, 0L)

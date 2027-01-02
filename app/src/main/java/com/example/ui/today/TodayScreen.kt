@@ -102,6 +102,8 @@ import com.example.data.model.UserProfile
 import com.example.ui.components.AvatarBadge
 import com.example.ui.components.CategoryChipRow
 import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.appCategoryIcon
+import com.example.ui.components.appCategoryTint
 import com.example.ui.components.CircleMemberOption
 import com.example.ui.components.HabitTemplatePickerDialog
 import com.example.ui.components.HabitVisibilitySheet
@@ -210,6 +212,7 @@ fun TodayScreen(
     var quickIdentity by rememberSaveable { mutableStateOf("") }
     var quickTarget by rememberSaveable { mutableStateOf("") }
     var quickCategory by rememberSaveable { mutableStateOf("") }
+    var showQuickCategoryPicker by remember { mutableStateOf(false) }
     var quickRepeatType by rememberSaveable { mutableStateOf(RepeatType.EVERYDAY) }
     var quickRepeatDays by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
     var showTemplatePicker by remember { mutableStateOf(false) }
@@ -827,6 +830,25 @@ fun TodayScreen(
                                 .weight(1f)
                                 .testTag("today_quick_add_input")
                         )
+                        val quickCat = com.example.data.model.AppCategory.fromRaw(quickCategory)
+                        Surface(
+                            color = if (quickCat != null) appCategoryTint(quickCat.code).copy(alpha = 0.16f) else tokens.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .testTag("quick_add_category_button")
+                                .clickable { showQuickCategoryPicker = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (quickCat != null) appCategoryIcon(quickCat.code) else Icons.Rounded.GridView,
+                                    contentDescription = "Pick category: ${quickCat?.label ?: "None"}",
+                                    tint = if (quickCat != null) appCategoryTint(quickCat.code) else tokens.textSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         Surface(
                             color = privacyTintBg(quickPrivacy),
                             shape = RoundedCornerShape(12.dp),
@@ -1533,6 +1555,52 @@ fun TodayScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showExcludeDayDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showQuickCategoryPicker) {
+        AlertDialog(
+            onDismissRequest = { showQuickCategoryPicker = false },
+            title = { Text("Pick habit category") },
+            text = {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = quickCategory.isBlank(),
+                        onClick = {
+                            quickCategory = ""
+                            showQuickCategoryPicker = false
+                        },
+                        label = { Text("None", maxLines = 1, softWrap = false) }
+                    )
+                    com.example.data.model.AppCategory.entries.forEach { cat ->
+                        val tint = appCategoryTint(cat.code)
+                        val isSelected = com.example.data.model.AppCategory.fromRaw(quickCategory)?.code == cat.code
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                quickCategory = cat.code
+                                showQuickCategoryPicker = false
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = appCategoryIcon(cat.code),
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(cat.label, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQuickCategoryPicker = false }) { Text("Done") }
             }
         )
     }
