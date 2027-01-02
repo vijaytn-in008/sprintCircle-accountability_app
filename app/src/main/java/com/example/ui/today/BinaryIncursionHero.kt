@@ -86,8 +86,8 @@ uniform float2 uRight;
 uniform float uRadiusL;
 uniform float uRadiusR;
 uniform float uBridgeBoost;
-uniform half4 uAccent;
-uniform half4 uGlow;
+layout(color) uniform half4 uAccent;
+layout(color) uniform half4 uGlow;
 
 half4 main(float2 fragCoord) {
     float d1 = length(fragCoord - uLeft);
