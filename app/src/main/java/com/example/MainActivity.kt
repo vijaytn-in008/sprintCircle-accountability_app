@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -34,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.CloudDone
@@ -595,11 +597,85 @@ private fun SprintCircleAppRoot(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(horizontal = 6.dp),
+                                                .padding(horizontal = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceEvenly
                                         ) {
-                                            HomeTab.entries.forEach { tab ->
+                                            val leftTabs = listOf(HomeTab.TODAY, HomeTab.PLAN)
+                                            val rightTabs = listOf(HomeTab.CIRCLES, HomeTab.PROFILE)
+
+                                            leftTabs.forEach { tab ->
+                                                val selected = currentTab == tab
+                                                val itemColor = if (selected) tokens.accent else tokens.textSecondary
+                                                androidx.compose.material3.Surface(
+                                                    color = if (selected) tokens.accentSubtle else Color.Transparent,
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    onClick = {
+                                                        if (!selected) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            currentTab = tab
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(50.dp)
+                                                        .testTag(tab.testTag)
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = tab.icon,
+                                                            contentDescription = tab.label,
+                                                            tint = itemColor,
+                                                            modifier = Modifier.height(21.dp)
+                                                        )
+                                                        Spacer(Modifier.height(2.dp))
+                                                        Text(
+                                                            text = tab.label,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = itemColor
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            // Elevated 5th Center AI Button (56dp circular button with soft glow)
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(horizontal = 4.dp)
+                                                    .size(56.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                androidx.compose.material3.Surface(
+                                                    color = tokens.accent,
+                                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                                    shadowElevation = 10.dp,
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        showAiCreatorDialog = true
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(56.dp)
+                                                        .testTag("nav_center_ai_button")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.AutoAwesome,
+                                                            contentDescription = "AI Assistant",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(26.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            rightTabs.forEach { tab ->
                                                 val selected = currentTab == tab
                                                 val itemColor = if (selected) tokens.accent else tokens.textSecondary
                                                 androidx.compose.material3.Surface(
@@ -1053,7 +1129,8 @@ private fun SprintCircleAppRoot(
                                                         com.example.ui.today.MissedItemsLogStore.recordSkip(context, id, kind, title, reason)
                                                         skippedItemsLog = com.example.ui.today.MissedItemsLogStore.read(context)
                                                         viewModel.showMessage("Saved skip reason for $title")
-                                                    }
+                                                    },
+                                                    aiSheetOpen = showAiCreatorDialog
                                                 )
 
                                                 HomeTab.PLAN -> PlanScreen(

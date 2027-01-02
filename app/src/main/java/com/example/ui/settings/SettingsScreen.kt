@@ -466,17 +466,52 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "Accent Palette",
+                            text = "Color Palette & App Icon",
                             style = MaterialTheme.typography.labelMedium,
                             color = tokens.textSecondary
                         )
                         Spacer(Modifier.height(8.dp))
-                        SprintSegmentedControl(
-                            options = AccentStyle.entries,
-                            selected = accentStyle,
-                            labelFor = { it.label },
-                            onSelect = onSetAccentStyle
-                        )
+                        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AccentStyle.entries.forEach { style ->
+                                val selected = accentStyle == style
+                                Surface(
+                                    color = if (selected) style.primaryHex.copy(alpha = 0.18f) else tokens.surfaceVariant,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        if (selected) 1.5.dp else 1.dp,
+                                        if (selected) style.primaryHex else tokens.divider
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSetAccentStyle(style) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(style.primaryHex)
+                                        )
+                                        Text(
+                                            text = style.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) tokens.textPrimary else tokens.textSecondary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

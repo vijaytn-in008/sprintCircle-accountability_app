@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Tilted orbital track -->
+    <path
+        android:strokeColor="#F43F5E"
+        android:strokeAlpha="0.32"
+        android:strokeWidth="1.4"
+        android:fillColor="#00000000"
+        android:pathData="M24,62 A32,16 -18 1,0 84,46 A32,16 -18 1,0 24,62 Z" />
+    <!-- Liquid-light metaball bridge -->
+    <path
+        android:strokeColor="#FB7185"
+        android:strokeAlpha="0.72"
+        android:strokeWidth="10"
+        android:strokeLineCap="round"
+        android:pathData="M43,60 L64,47" />
+    <!-- Current Identity sphere (lower-left dark glass) -->
+    <path
+        android:fillColor="#0D0B0E"
+        android:strokeColor="#F6F2EB"
+        android:strokeAlpha="0.58"
+        android:strokeWidth="1.8"
+        android:pathData="M42,61 m-12,0 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0" />
+    <!-- Future Identity sphere (upper-right luminous primary) -->
+    <path
+        android:fillColor="#F43F5E"
+        android:strokeColor="#F6F2EB"
+        android:strokeAlpha="0.65"
+        android:strokeWidth="1.4"
+        android:pathData="M65,46 m-13.5,0 a13.5,13.5 0 1,0 27,0 a13.5,13.5 0 1,0 -27,0" />
+    <path
+        android:fillColor="#FB7185"
+        android:fillAlpha="0.88"
+        android:pathData="M62,42 m-5.5,0 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0" />
+    <!-- Sweeping meteor tail + white-hot head -->
+    <path
+        android:strokeColor="#FB7185"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M26,44 Q42,27 72,30" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M73,30 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
+</vector>

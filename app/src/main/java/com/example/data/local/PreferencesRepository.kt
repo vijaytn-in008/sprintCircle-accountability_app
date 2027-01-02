@@ -72,7 +72,7 @@ class PreferencesRepository(private val context: Context) {
 
     val accentStyle: Flow<AccentStyle> = context.dataStore.data.map { prefs ->
         val raw = prefs[accentKey]
-        AccentStyle.entries.firstOrNull { it.name == raw } ?: AccentStyle.LIQUID_PINK_RED
+        AccentStyle.fromRaw(raw)
     }
 
     val firstRunHintDismissed: Flow<Boolean> = context.dataStore.data.map { prefs ->

@@ -187,7 +187,8 @@ fun TodayScreen(
     skippedItemsLog: List<SkippedItemRecord> = emptyList(),
     onMarkOverdueTodoDone: (String) -> Unit = {},
     onSnoozeOverdueTodoTomorrow: (com.example.data.model.PersonalTodo) -> Unit = {},
-    onSkipMissedWithReason: (itemId: String, kind: String, title: String, reason: String) -> Unit = { _, _, _, _ -> }
+    onSkipMissedWithReason: (itemId: String, kind: String, title: String, reason: String) -> Unit = { _, _, _, _ -> },
+    aiSheetOpen: Boolean = false
 ) {
     val tokens = LocalSprintTokens.current
     val todayIso = remember { SprintDateUtils.todayIso() }
@@ -346,6 +347,52 @@ fun TodayScreen(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 0. Upgraded Hero Header + Binary World Incursion + Frosted Action Dock
+            item(key = "today_hero_header") {
+                TodayHeroHeader(
+                    userName = userProfile?.displayName.orEmpty(),
+                    avatarColor = userProfile?.avatarColor.orEmpty(),
+                    photoUrl = userProfile?.photoUrl,
+                    onOpenHelp = onOpenHelpBot,
+                    onOpenProfile = onOpenProfile
+                )
+            }
+            item(key = "today_binary_hero_and_dock") {
+                var selectedMetric by rememberSaveable { mutableStateOf(HeroMetric.PROGRESS) }
+                val progressFraction = if (activeHabits.isNotEmpty()) {
+                    (doneTodayCount.toFloat() / activeHabits.size.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                val heroData = HeroMetricData(
+                    streakDays = stats.currentStreak,
+                    bestStreakDays = stats.currentStreak,
+                    progressPercent = (progressFraction * 100f).toInt(),
+                    focusMinutesToday = focusMinutes ?: 0,
+                    habitsDone = doneTodayCount,
+                    habitsTotal = activeHabits.size,
+                    activeCirclesCount = circlesCount
+                )
+                val nextPending = activeHabits.firstOrNull { it.id !in doneIds }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BinaryIncursionHero(
+                        progress = progressFraction,
+                        metrics = heroData,
+                        selectedMetric = selectedMetric,
+                        aiSheetOpen = aiSheetOpen,
+                        onSelectMetric = { selectedMetric = it }
+                    )
+                    FrostedActionDock(
+                        selectedMetric = selectedMetric,
+                        metrics = heroData,
+                        nextPendingHabit = nextPending,
+                        onViewStats = onOpenSprintAnalytics,
+                        onOpenReview = onOpenGoals,
+                        onStartFocus = onOpenAiCreator,
+                        onCompleteHabit = onToggleHabit,
+                        onOpenCircles = onGoToCircleInvite
+                    )
+                }
+            }
+
             // 1. Personal Command Center Header
             item(key = "today_header") {
                 Row(

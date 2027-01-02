@@ -70,7 +70,7 @@ data class SprintCircleUiState(
     val authError: String? = null,
     val isOffline: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentStyle: AccentStyle = AccentStyle.LIQUID_PINK_RED,
+    val accentStyle: AccentStyle = AccentStyle.VIOLET_OBSIDIAN,
     val firstRunHintDismissed: Boolean = false,
     val reminderSettings: ReminderSettings = ReminderSettings(),
 
@@ -1184,7 +1184,10 @@ class SprintCircleViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun setAccentStyle(style: AccentStyle) {
-        viewModelScope.launch { preferences.setAccentStyle(style) }
+        viewModelScope.launch {
+            preferences.setAccentStyle(style)
+            com.example.ui.theme.AppIconManager.applyIcon(getApplication(), style)
+        }
     }
 
     fun updateDailyReminder(enabled: Boolean, hour: Int, minute: Int) {
