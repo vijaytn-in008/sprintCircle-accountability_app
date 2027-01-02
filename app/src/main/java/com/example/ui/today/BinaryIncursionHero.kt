@@ -28,9 +28,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -79,33 +79,118 @@ data class HeroMetricData(
     }
 }
 
+/**
+ * High-fidelity AGSL smooth-minimum metaball shader with:
+ * - True organic liquid-glass neck between Current & Future Identity
+ * - Swirling plasma vortex filaments inside the Future Identity sphere
+ * - Translucent smoky glass depth inside the Current Identity sphere
+ * - Crisp Fresnel rim-light + specular reflection arc
+ */
 private const val METABALL_AGSL = """
 uniform float2 uResolution;
 uniform float2 uLeft;
 uniform float2 uRight;
 uniform float uRadiusL;
 uniform float uRadiusR;
+uniform float uTime;
 uniform float uBridgeBoost;
+uniform float uProgress;
 layout(color) uniform half4 uAccent;
 layout(color) uniform half4 uGlow;
 
+float smin(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float hash(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453123);
+}
+
+float noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash(i + float2(0.0, 0.0)), hash(i + float2(1.0, 0.0)), u.x),
+        mix(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), u.x),
+        u.y
+    );
+}
+
+float fbm(float2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+        v += a * noise(p);
+        p = p * 2.05 + float2(1.7, 9.2);
+        a *= 0.5;
+    }
+    return v;
+}
+
 half4 main(float2 fragCoord) {
-    float d1 = length(fragCoord - uLeft);
-    float d2 = length(fragCoord - uRight);
-    float f = (uRadiusL * uRadiusL) / max(d1 * d1, 1.0)
-            + (uRadiusR * uRadiusR) / max(d2 * d2, 1.0);
-    float glow = smoothstep(0.55, 1.35 + uBridgeBoost * 0.15, f) * (0.28 + uBridgeBoost * 0.16);
-    float core = smoothstep(0.95, 1.65, f) * 0.30;
-    half3 col = mix(uAccent.rgb, uGlow.rgb, half(clamp((fragCoord.x - uLeft.x) / max(uRight.x - uLeft.x, 1.0), 0.0, 1.0)));
-    float alpha = clamp(glow + core, 0.0, 0.65);
+    float dL = length(fragCoord - uLeft) - uRadiusL;
+    float dR = length(fragCoord - uRight) - uRadiusR;
+    float smoothK = mix(uRadiusR * 0.62, uRadiusR * 0.92, uProgress) + uBridgeBoost * 8.0;
+    float d = smin(dL, dR, smoothK);
+
+    // Coordinate blend from left (0 = Current dark glass) to right (1 = Future plasma)
+    float span = max(length(uRight - uLeft), 1.0);
+    float tRaw = dot(fragCoord - uLeft, normalize(uRight - uLeft)) / span;
+    float t = smoothstep(-0.18, 1.12, tRaw);
+
+    // Outer ambient bloom
+    float bloom = exp(-max(d, 0.0) * 0.032) * (0.28 + uBridgeBoost * 0.14) * mix(0.28, 1.0, t);
+
+    // Inside the fused metaball body
+    float inside = smoothstep(2.0, -1.5, d);
+
+    // Fresnel rim lighting
+    float rim = smoothstep(3.5, 0.0, abs(d)) * 0.92;
+    float innerRim = smoothstep(14.0, 0.5, -d) * 0.45 * inside;
+
+    // Swirling plasma vortex inside Future sphere + flowing through the neck
+    float2 relR = (fragCoord - uRight) / max(uRadiusR, 1.0);
+    float angR = atan(relR.y, relR.x);
+    float rDistR = length(relR);
+    float swirl = fbm(float2(relR.x * 2.6 + cos(angR * 2.0 + uTime * 0.8 + rDistR * 3.0) * 0.7,
+                             relR.y * 2.6 + sin(angR * 2.0 - uTime * 0.7 + rDistR * 3.0) * 0.7));
+    float filaments = smoothstep(0.32, 0.82, swirl);
+
+    // Delicate smoky swirl inside Current glass sphere
+    float2 relL = (fragCoord - uLeft) / max(uRadiusL, 1.0);
+    float smoke = fbm(relL * 2.2 + float2(uTime * 0.18, -uTime * 0.12));
+    float smokeWisps = smoothstep(0.45, 0.86, smoke) * 0.36;
+
+    // Specular glass highlight on upper-left of each sphere
+    float specL = smoothstep(0.55, 0.05, length(relL - float2(-0.32, -0.38))) * 0.55;
+    float specR = smoothstep(0.50, 0.04, length(relR - float2(-0.28, -0.38))) * 0.72;
+    float coreR = smoothstep(0.75, 0.0, rDistR) * 0.85;
+
+    // Color synthesis
+    half3 glassDark = half3(0.11, 0.10, 0.14) + half3(smokeWisps) * half3(0.85, 0.86, 0.92);
+    half3 plasma = mix(uAccent.rgb * 0.65, uGlow.rgb, half(filaments))
+                 + half3(1.0) * half(coreR * 0.55 + filaments * 0.25);
+
+    // Flowing bright neck highlight
+    float neckMask = smoothstep(0.55, 0.0, abs(tRaw - 0.5)) * inside;
+    half3 body = mix(glassDark, plasma, half(t));
+    body += mix(half3(0.85), uGlow.rgb, half(0.6)) * half(neckMask * (0.28 + uBridgeBoost * 0.28));
+    body += half3(1.0) * half(specL * (1.0 - t) + specR * t);
+
+    // Final rim + bloom
+    half3 rimCol = mix(half3(0.86, 0.86, 0.92), uGlow.rgb + half3(0.25), half(t));
+    half3 col = body * half(inside) + rimCol * half(rim * 0.85 + innerRim * 0.45) + uAccent.rgb * half(bloom);
+    float alpha = clamp(inside * mix(0.84, 0.98, t) + rim * 0.85 + bloom, 0.0, 1.0);
     return half4(col * alpha, alpha);
 }
 """
 
 /**
  * Procedural Binary World Incursion hero with 5 tappable meteor-style shooting stars.
- * Uses AGSL RuntimeShader on Android 13+ (API 33+) and a smooth radial-gradient Canvas
- * fallback on older devices.
+ * Uses an AGSL RuntimeShader on Android 13+ (API 33+) and a rich radial-gradient Canvas
+ * fallback on older versions.
  */
 @Composable
 fun BinaryIncursionHero(
@@ -132,7 +217,6 @@ fun BinaryIncursionHero(
         label = "hero_ai_boost"
     )
 
-    // Subtle drag spring stretch
     var rawDrag by remember { mutableStateOf(Offset.Zero) }
     var triggeredDragHaptic by remember { mutableStateOf(false) }
     val dragOffset by animateOffsetAsState(
@@ -141,17 +225,25 @@ fun BinaryIncursionHero(
         label = "hero_drag"
     )
 
-    // Tap ripple pulse timestamp
     var rippleEpoch by remember { mutableLongStateOf(0L) }
     val infinite = rememberInfiniteTransition(label = "hero_idle")
     val breath by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 4400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "breath"
+    )
+    val plasmaTime by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 25.13f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 28_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "plasma_time"
     )
     val orbitDrift by infinite.animateFloat(
         initialValue = 0f,
@@ -181,13 +273,12 @@ fun BinaryIncursionHero(
         } else null
     }
 
-    // Store meteor hit positions across frames for accurate tap targeting
     var meteorCenters by remember { mutableStateOf<Map<HeroMetric, Offset>>(emptyMap()) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(340.dp)
+            .height(370.dp)
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { triggeredDragHaptic = false },
@@ -212,7 +303,7 @@ fun BinaryIncursionHero(
                     val hit = meteorCenters.entries.minByOrNull { (_, c) ->
                         hypot(tap.x - c.x, tap.y - c.y)
                     }
-                    if (hit != null && hypot(tap.x - hit.value.x, tap.y - hit.value.y) <= 58f) {
+                    if (hit != null && hypot(tap.x - hit.value.x, tap.y - hit.value.y) <= 62f) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         rippleEpoch = System.currentTimeMillis()
                         onSelectMetric(hit.key)
@@ -228,227 +319,191 @@ fun BinaryIncursionHero(
             // Ambient deep halo behind hero
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(accent.copy(alpha = 0.22f + bridgeBoost * 0.14f), Color.Transparent),
-                    center = Offset(cx, cy),
+                    colors = listOf(accent.copy(alpha = 0.24f + bridgeBoost * 0.14f), Color.Transparent),
+                    center = Offset(cx + minDim * 0.08f, cy - minDim * 0.06f),
                     radius = minDim * 0.72f
                 ),
-                center = Offset(cx, cy),
+                center = Offset(cx + minDim * 0.08f, cy - minDim * 0.06f),
                 radius = minDim * 0.72f
             )
 
-            // Elliptical tilted orbit parameters
-            val rx = size.width * 0.41f
-            val ry = size.height * 0.26f
-            val tiltDeg = -17f
+            // Elliptical tilted orbit
+            val rx = size.width * 0.42f
+            val ry = size.height * 0.29f
+            val tiltDeg = -28f
             val tiltRad = tiltDeg * (PI / 180.0)
 
-            // 1. Thin tilted elliptical orbital track (1dp, 20% alpha)
             rotate(degrees = tiltDeg, pivot = Offset(cx, cy)) {
                 drawOval(
-                    color = accent.copy(alpha = 0.20f),
+                    color = accent.copy(alpha = 0.24f),
                     topLeft = Offset(cx - rx, cy - ry),
-                    size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f),
+                    size = Size(rx * 2f, ry * 2f),
                     style = Stroke(width = 1.dp.toPx())
                 )
             }
 
-            // 2. Binary World Incursion spheres + liquid-light metaball bridge
-            val breathScale = 1f + (breath - 0.5f) * 0.045f
-            val separation = (minDim * 0.21f) * (1f - animatedProgress * 0.88f)
+            // Binary World Incursion spheres
+            val breathScale = 1f + (breath - 0.5f) * 0.035f
+            val separation = (minDim * 0.22f) * (1f - animatedProgress * 0.85f)
             val leftCenter = Offset(
-                x = cx - separation * 0.90f - dragOffset.x * 0.35f,
-                y = cy + separation * 0.58f - dragOffset.y * 0.35f
+                x = cx - separation * 0.86f - dragOffset.x * 0.35f,
+                y = cy + separation * 0.66f - dragOffset.y * 0.35f
             )
             val rightCenter = Offset(
-                x = cx + separation * 0.90f + dragOffset.x * 0.45f,
-                y = cy - separation * 0.58f + dragOffset.y * 0.45f
+                x = cx + separation * 0.86f + dragOffset.x * 0.45f,
+                y = cy - separation * 0.66f + dragOffset.y * 0.45f
             )
-            val rLeft = minDim * (0.145f + animatedProgress * 0.025f) * breathScale
-            val rRight = minDim * (0.160f + animatedProgress * 0.030f) * breathScale
+            val rLeft = minDim * (0.148f + animatedProgress * 0.022f) * breathScale
+            val rRight = minDim * (0.162f + animatedProgress * 0.026f) * breathScale
 
-            // Liquid-light metaball bridge (AGSL on API 33+, Canvas fallback otherwise)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && agslShader != null) {
                 agslShader.setFloatUniform("uResolution", size.width, size.height)
                 agslShader.setFloatUniform("uLeft", leftCenter.x, leftCenter.y)
                 agslShader.setFloatUniform("uRight", rightCenter.x, rightCenter.y)
-                agslShader.setFloatUniform("uRadiusL", rLeft * (1.05f + animatedProgress * 0.20f))
-                agslShader.setFloatUniform("uRadiusR", rRight * (1.05f + animatedProgress * 0.20f))
-                agslShader.setFloatUniform("uBridgeBoost", bridgeBoost + animatedProgress * 0.5f)
+                agslShader.setFloatUniform("uRadiusL", rLeft)
+                agslShader.setFloatUniform("uRadiusR", rRight)
+                agslShader.setFloatUniform("uTime", plasmaTime)
+                agslShader.setFloatUniform("uBridgeBoost", bridgeBoost)
+                agslShader.setFloatUniform("uProgress", animatedProgress)
                 agslShader.setColorUniform("uAccent", android.graphics.Color.argb(255, (accent.red * 255).toInt(), (accent.green * 255).toInt(), (accent.blue * 255).toInt()))
                 agslShader.setColorUniform("uGlow", android.graphics.Color.argb(255, (glow.red * 255).toInt(), (glow.green * 255).toInt(), (glow.blue * 255).toInt()))
                 drawRect(brush = ShaderBrush(agslShader))
             } else {
-                drawLiquidBridgeFallback(leftCenter, rightCenter, rLeft, rRight, accent, glow, animatedProgress, bridgeBoost)
+                drawLiquidBridgeFallback(leftCenter, rightCenter, rLeft, rRight, accent, glow, textPrimary, bgPrimary, animatedProgress, bridgeBoost)
             }
 
-            // Current Identity sphere (lower-left dark tinted glass + pale rim)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        textPrimary.copy(alpha = 0.20f),
-                        bgPrimary.copy(alpha = 0.88f),
-                        accent.copy(alpha = 0.22f)
-                    ),
-                    center = Offset(leftCenter.x - rLeft * 0.30f, leftCenter.y - rLeft * 0.30f),
-                    radius = rLeft * 1.45f
+            // "Current Identity" & "Future Identity" labels matching reference layout
+            drawSmallCaption(
+                textMeasurer = textMeasurer,
+                text = "Current\nIdentity",
+                topLeft = Offset(
+                    (leftCenter.x - rLeft - 62.dp.toPx()).coerceAtLeast(8.dp.toPx()),
+                    leftCenter.y + 4.dp.toPx()
                 ),
-                center = leftCenter,
-                radius = rLeft
+                color = textPrimary.copy(alpha = 0.72f)
             )
-            drawCircle(
-                color = textPrimary.copy(alpha = 0.48f),
-                center = leftCenter,
-                radius = rLeft,
-                style = Stroke(width = 1.25.dp.toPx())
+            drawSmallCaption(
+                textMeasurer = textMeasurer,
+                text = "Future\nIdentity",
+                topLeft = Offset(
+                    (rightCenter.x + rRight + 10.dp.toPx()).coerceAtMost(size.width - 58.dp.toPx()),
+                    rightCenter.y - 12.dp.toPx()
+                ),
+                color = textPrimary.copy(alpha = 0.85f)
             )
 
-            // Future Identity sphere (upper-right luminous primaryAccent with swirling inner glow)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accent.copy(alpha = 0.42f + bridgeBoost * 0.16f),
-                        Color.Transparent
-                    ),
-                    center = rightCenter,
-                    radius = rRight * 1.85f
-                ),
-                center = rightCenter,
-                radius = rRight * 1.85f
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.92f),
-                        glow.copy(alpha = 0.95f),
-                        accent,
-                        accent.copy(alpha = 0.55f)
-                    ),
-                    center = Offset(rightCenter.x - rRight * 0.26f, rightCenter.y - rRight * 0.28f),
-                    radius = rRight * 1.28f
-                ),
-                center = rightCenter,
-                radius = rRight
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.52f),
-                center = rightCenter,
-                radius = rRight,
-                style = Stroke(width = 1.2.dp.toPx())
-            )
-
-            // 3. Five realistic meteor-style shooting stars along the tilted orbit
+            // 5 curved realistic meteor-style shooting stars
             val baseAngles = listOf(
                 HeroMetric.STREAK to -142.0,
-                HeroMetric.PROGRESS to -52.0,
-                HeroMetric.FOCUS to 18.0,
+                HeroMetric.PROGRESS to -58.0,
+                HeroMetric.FOCUS to 12.0,
                 HeroMetric.HABITS to 108.0,
                 HeroMetric.CIRCLES to 168.0
             )
             val updatedCenters = mutableMapOf<HeroMetric, Offset>()
 
             baseAngles.forEach { (metric, baseDeg) ->
-                val angleDeg = baseDeg + orbitDrift * 0.08
+                val angleDeg = baseDeg + orbitDrift * 0.06
                 val rad = angleDeg * (PI / 180.0)
-                val ex = rx * cos(rad).toFloat()
-                val ey = ry * sin(rad).toFloat()
-                val wx = cx + ex * cos(tiltRad).toFloat() - ey * sin(tiltRad).toFloat()
-                val wy = cy + ex * sin(tiltRad).toFloat() + ey * cos(tiltRad).toFloat()
-                val head = Offset(wx, wy)
+                val head = ellipsePoint(cx, cy, rx, ry, tiltRad, rad)
                 updatedCenters[metric] = head
+                val isSelected = metric == selectedMetric
 
-                // Tapering meteor tail trailing backward along the ellipse
-                val trailSteps = 10
-                val trailPath = Path()
-                val tailRad = (angleDeg - 19.0) * (PI / 180.0)
-                val tex = rx * cos(tailRad).toFloat()
-                val tey = ry * sin(tailRad).toFloat()
-                val tailEnd = Offset(
-                    cx + tex * cos(tiltRad).toFloat() - tey * sin(tiltRad).toFloat(),
-                    cy + tex * sin(tiltRad).toFloat() + tey * cos(tiltRad).toFloat()
-                )
-                drawLine(
-                    brush = Brush.linearGradient(
-                        colors = listOf(Color.Transparent, accent.copy(alpha = 0.45f), Color.White.copy(alpha = 0.92f)),
-                        start = tailEnd,
-                        end = head
-                    ),
-                    start = tailEnd,
-                    end = head,
-                    strokeWidth = if (metric == selectedMetric) 3.4.dp.toPx() else 2.4.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                trailPath.reset()
-                repeat(trailSteps) { s ->
-                    val frac = s / trailSteps.toFloat()
-                    val a = (angleDeg - frac * 17.0) * (PI / 180.0)
-                    val sx = rx * cos(a).toFloat()
-                    val sy = ry * sin(a).toFloat()
-                    val px = cx + sx * cos(tiltRad).toFloat() - sy * sin(tiltRad).toFloat()
-                    val py = cy + sx * sin(tiltRad).toFloat() + sy * cos(tiltRad).toFloat()
-                    drawCircle(
-                        color = glow.copy(alpha = (1f - frac) * 0.28f),
-                        radius = (1f - frac) * 3.5.dp.toPx(),
-                        center = Offset(px, py)
+                // Smooth curved segmented meteor tail following the ellipse
+                val segments = 14
+                for (s in 0 until segments) {
+                    val f0 = s / segments.toFloat()
+                    val f1 = (s + 1) / segments.toFloat()
+                    val p0 = ellipsePoint(cx, cy, rx, ry, tiltRad, (angleDeg - f0 * 22.0) * (PI / 180.0))
+                    val p1 = ellipsePoint(cx, cy, rx, ry, tiltRad, (angleDeg - f1 * 22.0) * (PI / 180.0))
+                    val alpha = (1f - f0) * (1f - f0) * if (isSelected) 0.96f else 0.72f
+                    val width = ((1f - f0) * if (isSelected) 4.2f else 2.8f).dp.toPx()
+                    val segCol = if (s < 3) Color.White else glow
+                    drawLine(
+                        color = segCol.copy(alpha = alpha),
+                        start = p0,
+                        end = p1,
+                        strokeWidth = width,
+                        cap = StrokeCap.Round
                     )
                 }
 
-                val isSelected = metric == selectedMetric
-                // Outer meteor coma glow
+                // Soft glowing coma around meteor head
+                val comaR = if (isSelected) 22.dp.toPx() else 12.dp.toPx()
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (isSelected) 0.95f else 0.72f),
-                            glow.copy(alpha = if (isSelected) 0.65f else 0.35f),
+                            Color.White.copy(alpha = if (isSelected) 0.95f else 0.75f),
+                            accent.copy(alpha = if (isSelected) 0.65f else 0.35f),
                             Color.Transparent
                         ),
                         center = head,
-                        radius = if (isSelected) 16.dp.toPx() else 10.dp.toPx()
+                        radius = comaR
                     ),
                     center = head,
-                    radius = if (isSelected) 16.dp.toPx() else 10.dp.toPx()
+                    radius = comaR
                 )
-                // White-hot rounded head
                 drawCircle(
                     color = Color.White,
-                    radius = if (isSelected) 4.4.dp.toPx() else 3.2.dp.toPx(),
+                    radius = if (isSelected) 4.8.dp.toPx() else 3.2.dp.toPx(),
                     center = head
                 )
 
-                // Concentric ripple pulse on active selection
-                if (isSelected && rippleProgress > 0f && rippleProgress < 1f) {
+                // Concentric ripple pulse on tap/active selection
+                if (isSelected) {
+                    val ringR = if (rippleProgress > 0f && rippleProgress < 1f) {
+                        (10f + rippleProgress * 32f).dp.toPx()
+                    } else 16.dp.toPx()
                     drawCircle(
-                        color = glow.copy(alpha = (1f - rippleProgress) * 0.8f),
-                        radius = (6f + rippleProgress * 28f).dp.toPx(),
+                        color = glow.copy(alpha = if (rippleProgress > 0f) (1f - rippleProgress) * 0.85f else 0.35f),
+                        radius = ringR,
                         center = head,
-                        style = Stroke(width = 1.4.dp.toPx())
+                        style = Stroke(width = 1.2.dp.toPx())
                     )
                 }
 
-                // 1dp hairline leader line + crisp metric label
-                val pushRight = wx >= cx
-                val pushDown = wy >= cy
+                // 1dp hairline leader line + crisp label
+                val pushRight = head.x >= cx
+                val pushDown = head.y >= cy
                 val labelAnchor = Offset(
-                    x = (head.x + if (pushRight) 14.dp.toPx() else -14.dp.toPx()).coerceIn(8.dp.toPx(), size.width - 8.dp.toPx()),
-                    y = (head.y + if (pushDown) 16.dp.toPx() else -16.dp.toPx()).coerceIn(14.dp.toPx(), size.height - 20.dp.toPx())
+                    x = (head.x + if (pushRight) 18.dp.toPx() else -18.dp.toPx()).coerceIn(10.dp.toPx(), size.width - 10.dp.toPx()),
+                    y = (head.y + if (pushDown) 22.dp.toPx() else -22.dp.toPx()).coerceIn(14.dp.toPx(), size.height - 20.dp.toPx())
                 )
                 drawLine(
-                    color = textPrimary.copy(alpha = if (isSelected) 0.65f else 0.28f),
+                    color = textPrimary.copy(alpha = if (isSelected) 0.65f else 0.30f),
                     start = head,
                     end = labelAnchor,
                     strokeWidth = 1.dp.toPx()
                 )
+                drawCircle(color = textPrimary.copy(alpha = 0.55f), radius = 1.8.dp.toPx(), center = labelAnchor)
                 drawMetricLabel(
                     textMeasurer = textMeasurer,
                     label = metrics.labelFor(metric),
                     anchor = labelAnchor,
                     alignRight = !pushRight,
-                    color = if (isSelected) textPrimary else textPrimary.copy(alpha = 0.72f),
+                    color = if (isSelected) textPrimary else textPrimary.copy(alpha = 0.78f),
                     isSelected = isSelected
                 )
             }
             meteorCenters = updatedCenters
         }
     }
+}
+
+private fun ellipsePoint(
+    cx: Float,
+    cy: Float,
+    rx: Float,
+    ry: Float,
+    tiltRad: Double,
+    angleRad: Double
+): Offset {
+    val ex = rx * cos(angleRad).toFloat()
+    val ey = ry * sin(angleRad).toFloat()
+    return Offset(
+        cx + ex * cos(tiltRad).toFloat() - ey * sin(tiltRad).toFloat(),
+        cy + ex * sin(tiltRad).toFloat() + ey * cos(tiltRad).toFloat()
+    )
 }
 
 private fun DrawScope.drawLiquidBridgeFallback(
@@ -458,35 +513,55 @@ private fun DrawScope.drawLiquidBridgeFallback(
     rRight: Float,
     accent: Color,
     glow: Color,
+    textPrimary: Color,
+    bgPrimary: Color,
     progress: Float,
     bridgeBoost: Float
 ) {
-    val mid = Offset((left.x + right.x) / 2f, (left.y + right.y) / 2f)
-    val bridgeThickness = (rLeft * 0.55f) + (rRight * 0.55f * progress) + (bridgeBoost * 10.dp.toPx())
     drawLine(
         brush = Brush.linearGradient(
-            colors = listOf(
-                accent.copy(alpha = 0.42f + bridgeBoost * 0.2f),
-                glow.copy(alpha = 0.78f + bridgeBoost * 0.16f),
-                accent.copy(alpha = 0.50f + bridgeBoost * 0.2f)
-            ),
+            colors = listOf(accent.copy(alpha = 0.45f), glow.copy(alpha = 0.85f), accent.copy(alpha = 0.65f)),
             start = left,
             end = right
         ),
         start = left,
         end = right,
-        strokeWidth = bridgeThickness,
+        strokeWidth = (rLeft * 0.65f) + (rRight * 0.55f * progress) + (bridgeBoost * 10.dp.toPx()),
         cap = StrokeCap.Round
     )
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(glow.copy(alpha = 0.36f + progress * 0.24f), Color.Transparent),
-            center = mid,
-            radius = maxOf(rLeft, rRight) * (1.25f + progress * 0.35f)
+            colors = listOf(textPrimary.copy(alpha = 0.25f), bgPrimary.copy(alpha = 0.90f), accent.copy(alpha = 0.22f)),
+            center = Offset(left.x - rLeft * 0.3f, left.y - rLeft * 0.3f),
+            radius = rLeft * 1.4f
         ),
-        center = mid,
-        radius = maxOf(rLeft, rRight) * (1.25f + progress * 0.35f)
+        center = left,
+        radius = rLeft
     )
+    drawCircle(color = textPrimary.copy(alpha = 0.55f), center = left, radius = rLeft, style = Stroke(width = 1.25.dp.toPx()))
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color.White.copy(alpha = 0.95f), glow, accent, accent.copy(alpha = 0.5f)),
+            center = Offset(right.x - rRight * 0.28f, right.y - rRight * 0.28f),
+            radius = rRight * 1.3f
+        ),
+        center = right,
+        radius = rRight
+    )
+    drawCircle(color = Color.White.copy(alpha = 0.6f), center = right, radius = rRight, style = Stroke(width = 1.2.dp.toPx()))
+}
+
+private fun DrawScope.drawSmallCaption(
+    textMeasurer: TextMeasurer,
+    text: String,
+    topLeft: Offset,
+    color: Color
+) {
+    val measured = textMeasurer.measure(
+        text = text,
+        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = color, lineHeight = 13.sp)
+    )
+    drawText(textLayoutResult = measured, topLeft = topLeft)
 }
 
 private fun DrawScope.drawMetricLabel(
@@ -507,7 +582,7 @@ private fun DrawScope.drawMetricLabel(
             color = color
         )
     )
-    val rawX = if (alignRight) anchor.x - measured.size.width - 4.dp.toPx() else anchor.x + 4.dp.toPx()
+    val rawX = if (alignRight) anchor.x - measured.size.width - 5.dp.toPx() else anchor.x + 5.dp.toPx()
     val x = rawX.coerceIn(4.dp.toPx(), (size.width - measured.size.width - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
     val y = (anchor.y - measured.size.height / 2f).coerceIn(2.dp.toPx(), (size.height - measured.size.height - 2.dp.toPx()).coerceAtLeast(2.dp.toPx()))
     drawText(textLayoutResult = measured, topLeft = Offset(x, y))
